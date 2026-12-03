@@ -13,6 +13,7 @@
 #include "lfs_core.h"
 #include "lfs_donor.h"
 #include "lfs_run.h"
+#include "lfs_reports.h"
 
 #include <strings.h>
 
@@ -269,6 +270,7 @@ static int states_clash(u64 *folder) {
 
 int lfs_put_back(char *msg, size_t size) {
     msg[0] = 0;
+    run_reports();  // (what ended the last game started, by the console's error reports: lfs_reports.h)
     if (!lfs_in_place()) return 0;
     u64 clash = 0;
     if (states_clash(&clash)) {
@@ -1310,6 +1312,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     } else {
         say("saves: the console's own (the game runs in place of itself; no slot chosen for that): nothing swapped\n");
     }
+    run_mark(g, donor);  // (its time, for the console's error reports at the menu's next start: lfs_reports.h)
     if (card_out) {
         snprintf(msg, size, "%s is set up in place of %s, which isn't here now. In this order:\n1. Close this title: HOME, then X. Don't take "
                  "any game card out before it is closed.\n2. Insert the game card of %s (or download it).\n3. Start %s from HOME: it "
