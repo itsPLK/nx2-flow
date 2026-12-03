@@ -1324,15 +1324,18 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
         result = 1;
         goto end;
     }
-    Result rc;
+    // (opened over the donor itself: the system can't be asked to start the title that runs, and restarting it in place
+    // (appletRestartProgram) never came back. It is closed and started from HOME instead, as with a game card)
     if (folder_of(donor) == folder_of(host)) {
-        rc = appletRestartProgram(NULL, 0);
-        say("the program restarted (the same title): %x\n", rc);
-        if (R_FAILED(rc)) rc = appletRequestLaunchApplication(donor, NULL), say("  asked to start it instead: %x\n", rc);
-    } else {
-        rc = appletRequestLaunchApplication(donor, NULL);
-        say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
+        say("the menu runs over the donor itself: it is to be closed and started again from HOME\n");
+        snprintf(msg, size, "%s is set up in place of %s, the title nx2-flow is open over now. Close this title (HOME, then X), "
+                 "then start %s from HOME: it starts %s.\nTo undo it instead, open nx2-flow again: it puts everything back.",
+                 g->name, dname, dname, g->name);
+        result = 1;
+        goto end;
     }
+    const Result rc = appletRequestLaunchApplication(donor, NULL);
+    say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
     if (R_FAILED(rc)) {
         say("not started: the game stays in the donor's place\n");
         snprintf(msg, size, "%s is set up in place of %s, which couldn't be started from here. Close this title (HOME, then X), then start "
