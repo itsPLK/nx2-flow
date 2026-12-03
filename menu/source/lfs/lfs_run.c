@@ -1219,6 +1219,10 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     char dname[256] = {0};
     name_of(donor, dname, sizeof dname);
     if (!dname[0]) snprintf(dname, sizeof dname, "the title %016llx", (unsigned long long)donor);
+    // (how the donor starts, which names the folder kaiHEN reads: run_id, lfs_donor.h)
+    say("%016llx: a Switch 2 Edition of its own: %s; runs as %016llx, %s\n", (unsigned long long)donor,
+        (donor >> 56) == 0x01 && switch2_edition(donor) ? "yes" : "no", (unsigned long long)run_id(donor),
+        is_edition(donor) ? "an enhanced edition" : is_compat(donor) ? "a title of the earlier console" : "a native title");
     if (standin_old(donor) == 2) {
         say("the service stand-in on the card (" STANDIN_NSO ") is an earlier one, which closes a native game as it starts: not started\n");
         snprintf(msg, size, "The service stand-in on the card (/nx2-flow/standin.nso) is an earlier one, which closes a Switch 2 game as it "

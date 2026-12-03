@@ -184,10 +184,40 @@ static int has(u64 id) {
         if (folder_of(lfs_ids[k]) == folder_of(id)) return 1;
     return 0;
 }
-// The program id a title runs with, which names its kaiHEN folder: an enhanced edition (a 01 id with its 04 beside it) runs as 04.
-static u64 run_id(u64 id) { return (id >> 56) == 0x01 && has(base04(id)) ? base04(id) : id; }
-static int is_compat(u64 d) { return (d >> 56) == 0x01 && !has(base04(d)); }
-static int is_edition(u64 d) { return ((d >> 56) == 0x01 && has(base04(d))) || ((d >> 56) == 0x04 && has(base01(d))); }
+// Whether a 01 title has a Switch 2 Edition: the console has its control data in the Switch 2 Edition's form (ns's
+// GetApplicationControlData2 with the control data's index 1; control_of, lfs_core.h, asks it first for the name). On the newer
+// console such a title starts its Switch 2 Edition's program, which runs as the 04 id, and kaiHEN reads the folder of that id
+// (layeredfs/storage_bindings.cpp: "A Switch 2 Edition's RomFS opens report its 04 program ID"). No 04 title is listed for it,
+// and the Edition comes in the title's update in more than one way: as a second program (at index 1) or as its one program,
+// made for both consoles; neither ncm's records nor the program (the loader won't open its code) tell both. The control data
+// does: on a console with 57 titles (2026-12-03), the five Switch 2 Editions had it (their index 1 named "... Nintendo Switch 2
+// Edition") and no other title did (ns answered 0x1e8c10: not there): neither one of the earlier console nor a native one. (Before, a
+// game put in such a title's 01 folder was never read, and the title started as it is.) Its own buffer: control_of's holds
+// what the callers read of a title. Asked once per title.
+static u64 ed2_ids[512];
+static s8 ed2_val[512];
+static int ed2_n;
+static void *ed2_buf;
+static int switch2_edition(u64 id) {
+    id = base01(id);
+    for (int k = 0; k < ed2_n; k++)
+        if (ed2_ids[k] == id) return ed2_val[k];
+    int out = 0;
+    if (ed2_buf || (ed2_buf = malloc(ctl_size))) {
+        u64 size = 0;
+        u32 unknown = 0;
+        const Result rc = nsGetApplicationControlData2(NsApplicationControlSource_Storage, id, ed2_buf, ctl_size, 0, 1, &size, &unknown);
+        out = R_SUCCEEDED(rc) && size >= sizeof(NacpStruct);
+    }
+    if (ed2_n < 512) ed2_ids[ed2_n] = id, ed2_val[ed2_n++] = (s8)out;
+    return out;
+}
+// Whether a 01 title starts as 04 (an enhanced edition): its 04 title listed beside it, or a Switch 2 Edition of its own
+static int runs_04(u64 id) { return (id >> 56) == 0x01 && (has(base04(id)) || switch2_edition(id)); }
+// The program id a title runs with, which names its kaiHEN folder: an enhanced edition (a 01 id that starts as 04) runs as 04.
+static u64 run_id(u64 id) { return runs_04(id) ? base04(id) : id; }
+static int is_compat(u64 d) { return (d >> 56) == 0x01 && !runs_04(d); }
+static int is_edition(u64 d) { return runs_04(d) || ((d >> 56) == 0x04 && has(base01(d))); }
 // An installed title's main program's main.npdm flags (its byte 0x0C: bit 0 64-bit, bits 1-3 the address space), -1 if they
 // can't be read. ns doesn't say whether a title is 32-bit: its program's ExeFS is opened (ncm: where its program content is;
 // fs: that content's code, type 0), as a homebrew may under kaiHEN (full access to fs). Read once per title.
