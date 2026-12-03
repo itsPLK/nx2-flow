@@ -1279,7 +1279,7 @@ void App::OpenDump() {
 }
 
 void App::BeginDump(bool layered) {
-    const std::string name = FolderNameFor(unpacking.title, "Game card");
+    const std::string name = FolderNameFor(unpacking.title, "Game card", games_folder);
     std::string into = games_folder + "/" + name + (layered ? "" : ".xci");
     if (Exists(into)) {
         into = games_folder + "/" + name + " [" + std::to_string(static_cast<long long>(time * 1000)) + "]" + (layered ? "" : ".xci");
@@ -1648,7 +1648,7 @@ void App::AskUnpack(const Game& game) {
 }
 
 void App::BeginUnpack() {
-    std::string name = FolderNameFor(unpacking.title, unpacking.id.empty() ? std::string{"game"} : unpacking.id);
+    std::string name = FolderNameFor(unpacking.title, unpacking.id.empty() ? std::string{"game"} : unpacking.id, games_folder);
     std::string into = games_folder + "/" + name;
     if (Exists(into)) {
         into += " [" + (unpacking.id.empty() ? std::to_string(static_cast<long long>(time * 1000)) : unpacking.id) + "]";

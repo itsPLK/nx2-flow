@@ -109,8 +109,9 @@ bool IsGameFolder(const std::string& card_path);
 /// reads them: up to the first that isn't there). 0 when there is none.
 std::uint64_t RomfsBytes(const std::string& card_path);
 
-/// A game folder's name for a game: its title made fit for a folder of the card, or `fallback` when nothing of it is left.
-std::string FolderNameFor(const std::string& title, const std::string& fallback);
+/// A game folder's name for a game in `card_folder`: its title made fit for a folder of the card (one the card takes there, else
+/// the title's ASCII alone), or `fallback` when nothing of it is left.
+std::string FolderNameFor(const std::string& title, const std::string& fallback, const std::string& card_folder);
 
 /// A game folder read as the shelf shows it (its info.txt, else nx2-layered's direct.txt, else its program): its title id and name.
 Game FolderGame(const std::string& card_path);
