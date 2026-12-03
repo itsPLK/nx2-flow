@@ -942,7 +942,10 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             else if (G->saves)
                 say(G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
                                : "saves on the card: off (the game's options): swapped with the title's, as before\n");
-            saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title) == 2;
+            char standin_log[300];
+            snprintf(standin_log, sizeof standin_log, "%s/standin-log.txt", G->data);
+            remove(standin_log);  // (this start's alone)
+            saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->home, standin_log) == 2;
             if (sv && !saves_on_card) say("saves: the module on the card can't serve them (an earlier one?): swapped with the title's instead\n");
         }
         else say(G->kind == 4 ? "the service stand-in isn't put in a 32-bit game (it is 64-bit code): a service the title doesn't allow is refused\n"

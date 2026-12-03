@@ -579,8 +579,12 @@ static int standin_file(const char *nso) {
 // too, it serves the game's own saves from there, through kaiHEN, so that the title's saves needn't be swapped with the
 // game's; a module that hasn't the place for it (an earlier one) leaves them to be swapped.
 // title: the game's own id, told to the module with the folder: a save asked by another program's id isn't served from it.
+// home: the game's folder; its added content, aoc/<id>.bin each (the unpacker's), is told to the module, which serves it to the
+// game (aoc:u and the storages by data id: the stand-in's standinAoc).
+// log: a file the module writes what it saw to (the services the game asked for, what it answered, waits on its handles).
 // Returns 0 when the module wasn't put in, 1 when it was, 2 when it was and it serves the saves from the card.
-static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title) {
+static int standin_in(const char *at, const char *nso, const char *allowed, const char *saves, u64 title, const char *home,
+                      const char *log) {
     static u8 m[0x10000];
     FILE *f = fopen(nso, "rb");
     if (!f) {
@@ -613,6 +617,47 @@ static int standin_in(const char *at, const char *nso, const char *allowed, cons
         if (saves && saves[0] == '/' && strlen(saves) < 0x1C0) {
             memcpy(m + k + 16, saves, strlen(saves)), serves = 1;
             memcpy(m + k + 16 + 0x200, &title, 8);  // (after the folder's 0x200 bytes)
+        }
+        break;
+    }
+    // (the added content: after its own mark, the folder's 0x200 bytes, a count and a reserved word, then up to 64 ids)
+    static const char aoc_magic[16] = "NX2STANDIN-AOC1";
+    int aoc_known = 0;
+    for (size_t k = 0; k + 16 + 0x200 + 8 + 64 * 8 <= size; k++) {
+        if (memcmp(m + k, aoc_magic, 16)) continue;
+        u8 *block = m + k + 16;
+        aoc_known = 1;
+        memset(block, 0, 0x200 + 8 + 64 * 8);
+        char dir[400];
+        snprintf(dir, sizeof dir, "%s/aoc", home ? home : "");
+        const char *sd_dir = !strncmp(dir, "sdmc:", 5) ? dir + 5 : dir;
+        DIR *d = home && sd_dir[0] == '/' && strlen(sd_dir) < 0x1C0 ? opendir(dir) : NULL;
+        u32 n = 0;
+        for (struct dirent *e; d && (e = readdir(d)) && n < 64;) {
+            char *end = NULL;
+            const u64 id = strtoull(e->d_name, &end, 16);
+            if (end == e->d_name + 16 && !strcmp(end, ".bin") && id) memcpy(block + 0x200 + 8 + 8 * n++, &id, 8);
+        }
+        if (d) closedir(d);
+        if (n) {
+            memcpy(block, sd_dir, strlen(sd_dir)), memcpy(block + 0x200, &n, 4);
+            say("added content: %u served from %s by the stand-in\n", (unsigned)n, dir);
+        }
+        break;
+    }
+    if (home && !aoc_known) {
+        char dir[400];
+        snprintf(dir, sizeof dir, "%s/aoc", home);
+        if (is_dir(dir)) say("added content: the stand-in on the card is an earlier one, which can't serve it (%s)\n", dir);
+    }
+    static const char log_magic[16] = "NX2STANDIN-LOG1";
+    for (size_t k = 0; k + 16 + 0x200 <= size; k++) {
+        if (memcmp(m + k, log_magic, 16)) continue;
+        memset(m + k + 16, 0, 0x200);
+        if (log && !strncmp(log, "sdmc:", 5)) log += 5;
+        if (log && log[0] == '/' && strlen(log) < 0x1C0) {
+            memcpy(m + k + 16, log, strlen(log));
+            say("the stand-in's own log: sdmc:%s\n", log);
         }
         break;
     }
