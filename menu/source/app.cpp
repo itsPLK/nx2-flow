@@ -1637,7 +1637,7 @@ void App::AskUnpack(const Game& game) {
                                    : "NUP file";
     const std::string after =
         keep ? (card && unpack_games > 1 ? what + " is kept (it holds other games)." : what + " is kept (Extraction says so).")
-             : what + " is deleted, to keep room" + (nsp ? "" : ", and with it the game's added content") +
+             : what + " is deleted, to keep room" + (nsp ? "" : " (its added content is unpacked too, beside the game)") +
                    " (Extraction can say to keep it).";
     PutQuestion(Ask::Unpack, "Unpack it for LayeredFS?",
                 "Started through kaiHEN's LayeredFS, a game runs as on its own console, in place of a title installed on it. For that, "
