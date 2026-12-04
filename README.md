@@ -69,6 +69,11 @@ which now runs)
 - *Device saves* (a game's save of the console, not of a user) are served from the card too (`<saves>/device`). Without it, a
   title without that permission had the game closed as it started (2002-6400; tried with Nintendo Switch Sports Resort, which
   now runs and saves).
+- *Other games' saves:* a game may read the saves of other programs, its `main.npdm`'s list. In another title's place the
+  system refuses those the title isn't permitted (2002-6400), and the game ends; the stand-in answers "not there" instead
+  (2002-1002), as for a game never played, and the game goes on without them. Tried with Pokémon Pokopia, which reads the saves
+  of thirteen Pokémon games and closed about a minute in, with a save brought from the console's own copy of the game; it now
+  runs.
 - *Added content* from the card: `aoc:u` is the stand-in's own, and a game opening one of its images (`fsp-srv` 202) reads
   `aoc/<id>.bin` (not tried on a console yet).
 - *A log* of each start: `/nx2-flow/<title id>/standin-log.txt` (the services the game asked for and what was said, the
