@@ -21,7 +21,16 @@ in 0.3.0 and has been tried very little yet.
 ## This fork (itsPLK/nx2-flow)
 
 This is a fork of [Olmectron/nx2-flow](https://github.com/Olmectron/nx2-flow), kept up to date with it. Its releases are built by
-GitHub Actions (`.github/workflows/release.yml`) from this repository alone, the service stand-in included. What it changes:
+GitHub Actions (`.github/workflows/release.yml`) from this repository alone, the service stand-in included.
+
+> [!IMPORTANT]
+> **Use the official kaiHEN only (20261201 or later), not a fork of it.** This fork is made and tried with the official
+> release: starting games through LayeredFS, saves on the card and the service stand-in all work with it, and everything listed
+> below was tried that way. The parts of this README that ask for the nx2 fork's kaiHEN files (its modified HEN) come from
+> upstream; what only those files do (games from a USB drive or a PC, *Nothing moved*, *Whole RomFS*) isn't there with the
+> official kaiHEN.
+
+What it changes:
 
 **Switch 2 Editions of Switch 1 games** (tried: Kirby and the Forgotten Land – Nintendo Switch 2 Edition + Star-Crossed World,
 which now runs)
@@ -186,6 +195,9 @@ Open the homebrew menu over a game (hold R while starting it), start **nx2-flow*
 ## Through LayeredFS: the new way to start a game
 
 > [!IMPORTANT]
+> **In this fork: use the official kaiHEN 20261201 or later, not a fork of it** (see [This fork](#this-fork-itsplknx2-flow)).
+> Upstream's note follows.
+>
 > Needs **kaiHEN 20261201 or later with the modified HEN** attached to each release (a fork of kaiHEN's HEN: one file,
 > `sd:/kaihen/bin/hen/main`, in a build for the official 20261201 and one for Civ-Autoloader's 20261201.2). This version's
 > compatibility comes from both: 20261201 serves the title's `main.npdm` with the game's own header, and the modified HEN reads
