@@ -127,6 +127,8 @@ __attribute__((used, visibility("hidden"))) volatile struct {
 static void logSay(const char* s);
 static void logHex(u64 v);
 static void logFlush(void);
+static void saveTake(void);
+static void saveGive(void);
 
 /// A request to the module's aoc:u (its first object, IAddOnContentManager),
 /// answered from the list: 1 when it is (out0 and out1, the words the answer
@@ -371,6 +373,84 @@ static u32 standinAnswer(u8* m, u32 h) {
 static void saveAnswerPlain(u8* m, u32 result, u32 session);
 static void saveAnswerDomain(u8* m, u32 result, const u8* raw, u32 raw_size, u32 object);
 
+// ---- the trace: what the game asked, written before it is sent ---------------
+// With a file "trace" beside the log (savesOpen), each request the SDK sends is
+// written to the log, and the card, before it goes: when the console stops in
+// one, the log ends with it. A session is named by the service it came from
+// (SM's answer, then any session an answer hands back); the same command on
+// the same object of a service is told its first TRACE_EACH times.
+#define TRACE_EACH 8
+#define TRACE_MOST 6000
+static int trace_on;
+static u32 trace_told;
+static struct {
+    u32 handle;
+    char name[9];
+} trace_names[256];
+static struct {
+    u32 key;
+    u32 count;
+} trace_seen[1024];
+
+/// The service a session is of ("" when not known).
+static const char* traceName(u32 h) {
+    const u32 at = (h >> 15 ^ h) & 255;
+    return trace_names[at].handle == h ? trace_names[at].name : "";
+}
+static void traceNameSet(u32 h, const char* name) {
+    const u32 at = (h >> 15 ^ h) & 255;
+    char n[9];
+    for (u32 k = 0; k < 9; k++) n[k] = name[k];  // (name may be the slot's own: kept first)
+    trace_names[at].handle = h;
+    for (u32 k = 0; k < 9; k++) trace_names[at].name[k] = n[k];
+}
+
+/// Whether this request is told: the first TRACE_EACH of its service, object and command.
+static int traceCounts(u32 h, u32 object, u32 cmd) {
+    if (!trace_on || trace_told >= TRACE_MOST) return 0;
+    const char* n = traceName(h);
+    u32 key = 2166136261u;
+    for (u32 k = 0; k < 8 && n[k]; k++) key = (key ^ (u8)n[k]) * 16777619u;
+    if (!n[0]) key ^= h;
+    key = (key ^ object) * 16777619u;
+    key = (key ^ cmd) * 16777619u;
+    if (!key) key = 1;
+    saveTake();
+    int told = 0;
+    for (u32 k = 0, at = key & 1023; k < 1024; k++, at = (at + 1) & 1023) {
+        if (trace_seen[at].key == key) {
+            told = trace_seen[at].count < TRACE_EACH && ++trace_seen[at].count;
+            break;
+        }
+        if (!trace_seen[at].key) {
+            trace_seen[at].key = key, trace_seen[at].count = 1, told = 1;
+            break;
+        }
+    }
+    if (told) trace_told++;
+    saveGive();
+    return told;
+}
+
+/// The handles an answer carries (copied, then moved): each named as the session it came on.
+static void traceHandles(const u8* m, u32 h) {
+    if (!(rd32(m + 4) >> 31)) return;
+    const u32 d = rd32(m + 8);
+    const u32 n = (d >> 1 & 15) + (d >> 5 & 15);
+    const u32 at = 12 + ((d & 1) ? 8 : 0);
+    const char* from = traceName(h);
+    for (u32 k = 0; k < n && at + 4 * k + 4 <= 0x100; k++) {
+        const u32 got = rd32(m + at + 4 * k);
+        if (got && from[0]) traceNameSet(got, from);
+    }
+}
+
+/// A request to the module's own sessions (a stood-in service, a save, an added content): told as the others.
+static void traceMine(u32 h, const char* what) {
+    if (!trace_on || trace_told >= TRACE_MOST || !traceCounts(h, 0, 0)) return;
+    logSay("> "), logSay(what), logSay(" "), logHex(h), logSay("\n"), logFlush();
+}
+
 /// A request sent to the kernel. When it asked SM for a service (in either
 /// form) and SM refused it, the answer is made over into a session of the
 /// module's, if the service is one to stand in for.
@@ -389,10 +469,35 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
     // (the request's command and domain object, kept for the log: the answer takes the message's place)
     const u32 cmd = q ? rd32(q + 8) : type >= 16 ? type - 16 : ~0u;
     const u32 object = q && q - m >= 16 && (q[-16] == 1) ? rd32(q - 12) : 0;
+    // (the trace: the request told and on the card before it is sent; the answer told after)
+    const int traced = traceCounts(h, object, asks ? 0x5E5E : cmd);
+    if (traced) {
+        const char* n = traceName(h);
+        logSay("> "), logSay(n[0] ? n : "?"), logSay(" "), logHex(h);
+        if (object) logSay(" object "), logHex(object);
+        if (type == 5 || type == 7) logSay(" control");
+        logSay(" command "), logHex(cmd);
+        if (asks) logSay(" asks for "), logSay(name);
+        logSay("\n"), logFlush();
+    }
     const u32 rc = user_buffer ? svcSendSyncRequestWithUserBuffer(m, size, h) : svcSendSyncRequest(h);
-    if (rc) return rc;
+    if (rc) {
+        if (traced) logSay("  < the kernel said "), logHex(rc), logSay("\n");
+        return rc;
+    }
     const u8* answer = payload(m, "SFCO");
     const u32 said = q ? (answer ? rd32(answer + 8) : 0) : shortResult(m);
+    if (trace_on) {
+        if (asks && !said) {  // (the session SM gave, named by its service)
+            char shown[9] = {0};
+            for (u32 k = 0; k < 8 && name[k] >= 0x20 && name[k] < 0x7F; k++) shown[k] = name[k];
+            const u32 d = rd32(m + 8);
+            if (rd32(m + 4) >> 31 && (d >> 1 & 15) + (d >> 5 & 15)) traceNameSet(rd32(m + 12 + ((d & 1) ? 8 : 0)), shown);
+        } else {
+            traceHandles(m, h);
+        }
+        if (traced) logSay("  < "), logHex(said), logSay("\n");
+    }
     // (every request the system refused, of any session: what a game that ends with a result of another service asked)
     static u32 refused_told;
     if (said && !(asks && said == 0x1015) && (q || type >= 16) && refused_told < 96) {
@@ -756,8 +861,12 @@ __attribute__((noinline)) static u32 saveSession(u8* m, u64 size, int user_buffe
 
 // ---- the added content's storages, and the log -----------------------------
 
+// (what is written goes from the buffer: the log grows on the card past its size; stand_log_file is how much is there)
 static char stand_log[8192];
-static u32 stand_log_used, stand_log_written;
+static u32 stand_log_used;
+static u64 stand_log_file;
+static int stand_log_made;
+static u8 stand_log_writing;  // (one thread writes at a time; another's lines go with its write or the next)
 
 static void logSay(const char* s) {
     saveTake();
@@ -797,12 +906,23 @@ static void logWrite(void);
 /// What is new in the log written to standinLog.path, the thread's message
 /// buffer kept as it was.
 static void logFlush(void) {
-    if (!sd_open || !standinLog.path[0] || stand_log_written == stand_log_used) return;
+    if (!sd_open || !standinLog.path[0] || !__atomic_load_n(&stand_log_used, __ATOMIC_RELAXED)) return;
+    // (another thread writing: with the trace, waited for, so that the request told is on the card before it is sent;
+    // asleep meanwhile, so that the writer runs)
+    while (__atomic_test_and_set(&stand_log_writing, __ATOMIC_ACQUIRE)) {
+        if (!trace_on) return;
+        svcSleepThread(100000);
+    }
+    if (!__atomic_load_n(&stand_log_used, __ATOMIC_RELAXED)) {
+        __atomic_clear(&stand_log_writing, __ATOMIC_RELEASE);
+        return;
+    }
     u8 kept[0x100];
     u8* m = tls();
     for (u32 k = 0; k < sizeof kept; k++) kept[k] = m[k];
     logWrite();
     for (u32 k = 0; k < sizeof kept; k++) m[k] = kept[k];
+    __atomic_clear(&stand_log_writing, __ATOMIC_RELEASE);
 }
 __attribute__((noinline)) static void logWrite(void) {
     char p[0x301];
@@ -811,7 +931,8 @@ __attribute__((noinline)) static void logWrite(void) {
     for (u32 k = n; k < sizeof p; k++) p[k] = 0;
     Service sd, file;
     serviceCreate(&sd, save_sd);
-    if (!stand_log_written) {  // (the first time: the file made anew)
+    if (!stand_log_made) {  // (the first time: the file made anew)
+        stand_log_made = 1;
         serviceDispatch(&sd, 1, .buffer_attrs = {SfBufferAttr_HipcPointer | SfBufferAttr_In}, .buffers = {{p, sizeof p}});
         const struct { u32 option, pad; s64 size; } made = {0, 0, 0};
         serviceDispatchIn(&sd, 0, made, .buffer_attrs = {SfBufferAttr_HipcPointer | SfBufferAttr_In}, .buffers = {{p, sizeof p}});
@@ -820,13 +941,19 @@ __attribute__((noinline)) static void logWrite(void) {
     if (!h) return;
     serviceCreate(&file, h);
     saveTake();
-    const u32 from = stand_log_written, to = stand_log_used;
+    const u32 to = stand_log_used;
     saveGive();
-    const struct { u32 option, pad; s64 offset; u64 size; } in = {0, 0, from, to - from};
+    // (option 1: flushed, so that what is written stays when the console stops)
+    const struct { u32 option, pad; s64 offset; u64 size; } in = {1, 0, (s64)stand_log_file, to};
     if (R_SUCCEEDED(serviceDispatchIn(&file, 1, in,
                                       .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_In | SfBufferAttr_HipcMapTransferAllowsNonSecure},
-                                      .buffers = {{stand_log + from, to - from}})))
-        stand_log_written = to;
+                                      .buffers = {{stand_log, to}}))) {
+        stand_log_file += to;
+        saveTake();  // (what was said meanwhile moved to the front)
+        for (u32 k = to; k < stand_log_used; k++) stand_log[k - to] = stand_log[k];
+        stand_log_used -= to;
+        saveGive();
+    }
     svcCloseHandle(h);
 }
 
@@ -1097,6 +1224,7 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
     case 0x21: {
         const u32 h = (u32)r[0];
         u32 saved = 0;
+        if (trace_on && (STOOD_HANDLE(h) || SAVE_HANDLE(h))) traceMine(h, STOOD_HANDLE(h) ? "the module's stood-in" : "the module's save or storage");
         if (STOOD_HANDLE(h)) r[0] = standinAnswer(tls(), h);
         else if (savesTry(tls(), 0x100, h, 0, &saved)) r[0] = saved;
         else r[0] = sendReal(tls(), 0x100, h, 0);
@@ -1106,6 +1234,7 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
         const u32 h = (u32)r[2];
         u8* m = (u8*)r[0];
         u32 saved = 0;
+        if (trace_on && (STOOD_HANDLE(h) || SAVE_HANDLE(h))) traceMine(h, STOOD_HANDLE(h) ? "the module's stood-in" : "the module's save or storage");
         if (STOOD_HANDLE(h)) r[0] = standinAnswer(m, h);
         else if (r[1] >= 0x100 && savesTry(m, r[1], h, 1, &saved)) r[0] = saved;
         else r[0] = sendReal(m, r[1], h, 1);
@@ -1159,6 +1288,15 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
                     if (STOOD_HANDLE(all[k])) logSay(" "), logSay(stood[stood_of[all[k] & 1023].index % STOOD].name);
                 logSay("\n");
             }
+        }
+        // (the trace: a wait without end on the kernel's handles, named by the service each came from)
+        if (trace_on && all && count > 0 && count <= 64 && r[3] == ~0ull && traceCounts(all[0], (u32)count, 0x18000)) {
+            logSay("~ a wait without end on");
+            for (s32 k = 0; k < count; k++) {
+                const char* n = traceName(all[k]);
+                logSay(" "), logSay(n[0] ? n : "?"), logSay(":"), logHex(all[k]);
+            }
+            logSay("\n");
         }
         logFlush();  // (a wait: the message buffer holds nothing)
         if (!mine) {
@@ -1330,6 +1468,23 @@ static void savesOpen(void) {
     logSay("nx2-flow's stand-in: started; saves from the card: "), logSay(saves ? "yes" : "no");
     logSay(", added contents: "), logHex(aocCount());
     if (aocCount()) logSay(", from "), logHex(standinAoc.ids[0]);
+    // (a file "trace" beside the log: every request told, before it is sent)
+    if (standinLog.path[0]) {
+        char t[0x301];
+        u32 n = 0, slash = 0;
+        for (; standinLog.path[n] && n < 0x200 - 1; n++)
+            if ((t[n] = standinLog.path[n]) == '/') slash = n;
+        const char* tail = "/trace";
+        n = slash;
+        for (; *tail; tail++) t[n++] = *tail;
+        for (u32 k = n; k < sizeof t; k++) t[k] = 0;
+        const Handle h = aocOpen(t, 1);
+        if (h) {
+            svcCloseHandle(h);
+            trace_on = 1;
+            logSay(", the trace on (each request written here before it is sent)");
+        }
+    }
     logSay("\n"), logFlush();
     if (!saves) return;
     save_state = 1;
