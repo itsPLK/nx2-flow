@@ -531,7 +531,8 @@ static void traceBeat(int watch) {
     }
     saveGive();
     logSay("| "), logHex((now - trace_start) / TICKS), logSay("s, requests "), logHex(sent);
-    if (quiet) logSay(" (none since the last beat"), logSay(watch ? ", told by the module's thread)" : ")");
+    if (quiet) logSay(" (none since the last beat)");
+    if (watch) logSay(" (the module's thread)");
     for (u32 k = 0; k < n; k++) {
         const char* name = traceName(late[k].h);
         switch (late[k].kind) {
@@ -569,6 +570,32 @@ static void watchMain(void* arg) {
         traceBeat(1);
     }
 }
+// With the trace, the SDK's user exception handler is this: a fault in any of the game's threads is told here, its
+// registers as the SDK gives them (nn::os::UserExceptionInfo, as words) and the code's regions, to find where.
+extern void nnOsSetUserExceptionHandler(void (*handler)(void*), void* stack, size_t size, void* info)
+    __asm__("_ZN2nn2os23SetUserExceptionHandlerEPFvPNS0_17UserExceptionInfoEEPvmS2_") __attribute__((weak));
+static u8 fault_stack[0x8000] __attribute__((aligned(16)));
+static u64 fault_info[0x100] __attribute__((aligned(16)));
+static void faultTold(void* info) {
+    const u64* w = (const u64*)info;
+    logSay("! A FAULT in thread "), logHex((u64)(uintptr_t)tls()), logSay(", its exception info (words):");
+    for (u32 k = 0; k < 0x30; k++) {
+        if (!(k & 3)) logSay("\n!  "), logHex(k * 8), logSay(":");
+        logSay(" "), logHex(w[k]);
+    }
+    logSay("\n! the code (address size):");
+    u64 at = 0;
+    for (u32 k = 0; k < 4096; k++) {
+        MemoryInfo m = {0};
+        u32 page = 0;
+        if (R_FAILED(svcQueryMemory(&m, &page, at)) || !m.size) break;
+        if ((m.perm & Perm_X)) logSay(" "), logHex(m.addr), logSay(" "), logHex(m.size), logSay(";");
+        if (m.addr + m.size <= at) break;
+        at = m.addr + m.size;
+    }
+    logSay("\n"), logFlush();
+}
+
 /// The priority it was started with (0: not started), or the last result.
 static u32 watchStart(Result* rc_out) {
     static const int priorities[] = {0x18, 0x20, 0x2C, 0x3B};
@@ -2023,6 +2050,10 @@ __attribute__((visibility("hidden"))) void standinInit(void) {
         logSay("the trace: waits on locks patched: "), logHex(locks);
         if (locks == ~0u) logSay(" (the write said "), logHex(rc), logSay(")");
         rc = 0;
+        if (nnOsSetUserExceptionHandler) {
+            nnOsSetUserExceptionHandler(faultTold, fault_stack, sizeof fault_stack, fault_info);
+            logSay("the trace: faults told; ");
+        }
         const u32 priority = watchStart(&rc);
         logSay("; the module's thread: "), logHex(priority);
         if (!priority) logSay(" (not started: "), logHex(rc), logSay(")");
