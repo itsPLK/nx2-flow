@@ -9,6 +9,8 @@
 #                        try it against a sender with no console, or against itself
 #   make partstest       a PC program that checks how games kept in parts are listed and read
 #                        (tools/test_parts.sh builds both, makes their pretend cards and runs them)
+#   make nuptoctest      a PC program that checks the loader's holding of a NUP file's table of contents
+#                        to its own size (with the sanitizers; `make nuptoctest SANITIZE=` without them)
 #   make font            source/font_baked.h again (tools/bake_font.py)
 #   make clean
 
@@ -22,7 +24,7 @@ OUT      := out
 SOURCES  := app covers diagnostics images library nup transfer nup_health extract main_switch gpu style sound parts usb_switch pc_switch
 # The rules for a NUP file kept in parts are the game loader's own header: one place for both.
 PARTS    := ../loader/runtime
-HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h
+HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
 
 include $(DEVKITPRO)/libounce/switch2_rules
 ARCH     := $(SWITCH2_CPU) -mtp=soft -fPIE
@@ -84,8 +86,12 @@ $(OUT)/zstd/%.o: $(ZSTD)/%.c
 HOSTCXX  ?= g++
 PYTHON   ?= python
 
-.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest font
+.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest font
 all: $(OUT)/$(TARGET).nro
+
+# The test of the table of contents is built with the address and undefined-behaviour sanitizers, as the C side of the loader
+# reads what a card gives it: `make nuptoctest SANITIZE=` builds it without them.
+SANITIZE ?= -fsanitize=address,undefined
 
 $(OUT):
 	mkdir -p $@
@@ -165,6 +171,12 @@ healthtest:
 lz4btest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -pthread -I$(PARTS) preview/lz4b_test.cpp -o $(OUT)/preview/lz4b_test$(EXE)
+
+# The loader's holding of a NUP table of contents to its own size (../loader/runtime/nup_toc.h), on a PC. With the sanitizers
+# as they are by default, or without: `make nuptoctest SANITIZE=`.
+nuptoctest:
+	mkdir -p $(OUT)/preview
+	$(HOSTCC) -std=c11 -O2 -Wall -Wextra $(SANITIZE) -I$(PARTS) preview/nup_toc_test.c -o $(OUT)/preview/nup_toc_test$(EXE)
 
 font:
 	$(PYTHON) tools/bake_font.py
