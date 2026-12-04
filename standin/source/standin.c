@@ -563,11 +563,11 @@ static void traceBeat(int watch) {
 }
 
 // The module's own thread, with the trace: it sleeps, and beats when the game's threads don't.
-static u8 watch_stack[0x4000] __attribute__((aligned(16)));
+#define WATCHERS 8
+static u8 watch_stack[WATCHERS][0x4000] __attribute__((aligned(16)));
 static void watchMain(void* arg) {
-    (void)arg;
     svcSleepThread(1000000000ull);
-    logSay("| the module's thread runs\n"), logFlush();
+    logSay("| the module's thread runs, on core "), logHex((u64)(uintptr_t)arg), logSay("\n"), logFlush();
     for (;;) {
         svcSleepThread(2100000000ull);
         traceBeat(1);
@@ -607,19 +607,32 @@ static void faultTold(void* info) {
 }
 
 /// The priority it was started with (0: not started), or the last result.
+static u64 watch_cores, watch_priorities;
+static u32 watch_priority;
+/// One thread on each core the game may use, at the highest priority it may give (a thread of the game's that never
+/// yields stops only its own core's). The cores they were started on (a mask; 0: none, *rc_out the last result).
 static u32 watchStart(Result* rc_out) {
-    static const int priorities[] = {0x18, 0x20, 0x2C, 0x3B};
-    Result rc = 0;
-    for (u32 k = 0; k < sizeof priorities / sizeof *priorities; k++) {
+    Result rc = svcGetInfo(&watch_cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
+    if (R_SUCCEEDED(rc)) rc = svcGetInfo(&watch_priorities, InfoType_PriorityMask, CUR_PROCESS_HANDLE, 0);
+    if (R_FAILED(rc) || !watch_cores || !watch_priorities) watch_cores = 1, watch_priorities = 1ull << 0x2C;
+    u32 priority = 0;
+    while (priority < 63 && !(watch_priorities >> priority & 1)) priority++;
+    watch_priority = priority;
+    u32 started = 0, used = 0;
+    for (u32 core = 0; core < 64 && used < WATCHERS; core++) {
+        if (!(watch_cores >> core & 1)) continue;
         Handle h = INVALID_HANDLE;
-        rc = svcCreateThread(&h, (void*)watchMain, 0, watch_stack + sizeof watch_stack, priorities[k], -2);
+        rc = svcCreateThread(&h, (void*)watchMain, (void*)(uintptr_t)core, watch_stack[used] + sizeof watch_stack[used], (int)priority, (int)core);
         if (R_FAILED(rc)) continue;
         rc = svcStartThread(h);
-        if (R_SUCCEEDED(rc)) return (u32)priorities[k];
-        svcCloseHandle(h);
+        if (R_FAILED(rc)) {
+            svcCloseHandle(h);
+            continue;
+        }
+        started |= 1u << core, used++;
     }
-    *rc_out = rc;
-    return 0;
+    if (!started) *rc_out = rc;
+    return started;
 }
 
 // Services kept from the game: with a file "deny" beside the log (savesOpen), its names (one a line) are never asked of
@@ -2102,9 +2115,10 @@ __attribute__((visibility("hidden"))) void standinInit(void) {
             nnOsSetUserExceptionHandler(faultTold, fault_stack, sizeof fault_stack, fault_info);
             logSay("; faults told");
         }
-        const u32 priority = watchStart(&rc);
-        logSay("; the module's thread: "), logHex(priority);
-        if (!priority) logSay(" (not started: "), logHex(rc), logSay(")");
+        const u32 cores = watchStart(&rc);
+        logSay("; the game's cores "), logHex(watch_cores), logSay(" and priorities "), logHex(watch_priorities);
+        logSay("; the module's threads on cores "), logHex(cores), logSay(", priority "), logHex(watch_priority);
+        if (!cores) logSay(" (not started: "), logHex(rc), logSay(")");
         logSay("\n"), logFlush();
     }
 #ifdef STANDIN_SDPROBE
