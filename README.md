@@ -84,6 +84,25 @@ which now runs)
 - `tools/docker-build.sh` builds the menu and the stand-in in Docker, with no devkitPro on the computer (`send` puts them on the
   console by FTP).
 
+**Pull requests of upstream merged here** (open upstream on 2026-12-04, not merged there yet; built and their host tests run,
+not tried on a console yet)
+- Game loader: [#91](https://github.com/Olmectron/nx2-flow/pull/91) no write to a read-only slot when `noplt` is on;
+  [#87](https://github.com/Olmectron/nx2-flow/pull/87) a game with no added content isn't told of the donor's;
+  [#99](https://github.com/Olmectron/nx2-flow/pull/99) modules with 2 GiB or more of BSS, and the loader's room grown when a
+  game needs it; [#92](https://github.com/Olmectron/nx2-flow/pull/92) control.nacp's StartupUserAccount respected;
+  [#76](https://github.com/Olmectron/nx2-flow/pull/76) SDK 20's two-argument `LookupGlobalManual`;
+  [#86](https://github.com/Olmectron/nx2-flow/pull/86) a module with more than 165 system calls;
+  [#83](https://github.com/Olmectron/nx2-flow/pull/83) the loader's own code hidden from the game's memory queries (SDK 20);
+  [#96](https://github.com/Olmectron/nx2-flow/pull/96) a NUP file's table of contents held to its own size;
+  [#90](https://github.com/Olmectron/nx2-flow/pull/90) the log waits for the card only when diagnostic logging is on.
+- Menu: [#72](https://github.com/Olmectron/nx2-flow/pull/72) LayeredFS on or off read from kaiHEN's `kaihen.ini`;
+  [#73](https://github.com/Olmectron/nx2-flow/pull/73) an enhanced edition told by its program's id, not its code's first word
+  (a ZBIC-compressed Switch 1 game was taken for one).
+- [#100](https://github.com/Olmectron/nx2-flow/pull/100): the menu's host tests run by GitHub Actions on every push and pull
+  request.
+- Not taken: [#85](https://github.com/Olmectron/nx2-flow/pull/85) (this fork names folders its own way, above) and
+  [#89](https://github.com/Olmectron/nx2-flow/pull/89) (the game's main thread stack; waiting for it to be tried).
+
 **Known problems**
 - Super Mario Bros. Wonder – Nintendo Switch 2 Edition starts, but freezes on the "Playing while Online" screen, as its video
   starts with sound: the whole process stops, no error report is written, and closing it hangs the console. Not solved.
