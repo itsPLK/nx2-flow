@@ -568,6 +568,11 @@ static void watchMain(void* arg) {
     for (;;) {
         svcSleepThread(2100000000ull);
         traceBeat(1);
+        // (30 seconds without a request: the game stopped; ended, so that the console needs no restart)
+        if (beat_quiet >= 15) {
+            logSay("| no request for 30 seconds: the game ended by the module\n"), logFlush();
+            svcExitProcess();
+        }
     }
 }
 // With the trace, the SDK's user exception handler is this: a fault in any of the game's threads is told here, its
@@ -593,7 +598,9 @@ static void faultTold(void* info) {
         if (m.addr + m.size <= at) break;
         at = m.addr + m.size;
     }
-    logSay("\n"), logFlush();
+    // (then the game ended here: left to the system, the crash's report never came and the console hung)
+    logSay("\n! the game ended by the module\n"), logFlush();
+    svcExitProcess();
 }
 
 /// The priority it was started with (0: not started), or the last result.
