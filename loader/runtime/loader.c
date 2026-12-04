@@ -175,6 +175,7 @@ int nx2_where(u64 host, const char **module, u64 *offset) {
 
 // (the SDK's own way into the modules a game loads as it runs: nn::ro leaves its function for it where rtld would look, below)
 static void *manual_lookup;
+static int manual_lookup_two_args;
 // a symbol no module has, called: said, and the game ends
 static void unresolved(void) {
     nx2_log("[load] the game called a function no module defines (returning to %p)\n", (u64)__builtin_return_address(0));
@@ -284,7 +285,11 @@ void *nx2_plt_called(u32 i, u64 from) {
     // program from the start, as this was, such a game ended at that call (report, 2026-11-25).
     if (plt[i].target == (void *)unresolved) {
         void *v = nx2_symbol(plt[i].name);
-        if (!v && manual_lookup) v = (void *)((u64 (*)(const char *))manual_lookup)(plt[i].name);
+        if (!v && manual_lookup) {
+            v = manual_lookup_two_args
+                ? (void *)((u64 (*)(const void *, const char *))manual_lookup)(NULL, plt[i].name)
+                : (void *)((u64 (*)(const char *))manual_lookup)(plt[i].name);
+        }
         if (v) {
             nx2_log("[load] %s, which no module had at the start, is in a module loaded since: bound now" "\n", plt[i].name);
             plt[i].target = v;
@@ -608,6 +613,12 @@ int nx2_load(void) {
     // 2168-0002 in the console's report; sdk+156034, 2026-11-25).
     p = nx2_symbol("_ZN2nn2ro6detail36g_pLookupGlobalManualFunctionPointerE");
     if (p) *p = &manual_lookup;
+    // SDK 20's nn::ro::detail::LookupGlobalManual takes (const RoModule *caller, const char *name)
+    // instead of the older single-argument (const char *name).
+    manual_lookup_two_args =
+        nx2_symbol("_ZN2nn2ro6detail18LookupGlobalManualEPKNS1_8RoModuleEPKc") != NULL ||
+        (nx2_module_count > 0 && *(const u32 *)nx2_host(&nx2_modules[0], 0) == 1 &&
+         nx2_symbol("_ZN2nn2ro6detail18LookupGlobalManualEPKc") == NULL);
     // (and a flag of rtld's that the SDK reads through a pointer of the same kind as it puts a module in its list: left null, the
     // SDK read address 0 when the game's first module was in memory, sdk+156d28; the same game, the same day. The flag: nothing
     // said by the SDK about the names it binds.)
