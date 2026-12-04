@@ -25,6 +25,7 @@
 
 #include "lz4b.h"
 #include "zstd.h"
+#include "kind.h"
 
 namespace Extract {
 namespace {
@@ -787,8 +788,11 @@ bool WriteInfo(const std::string& folder, const Facts& facts, std::string& error
     const bool bits32 = npdm_ok && !(npdm[0x0C] & 1);
     const int aspace = npdm_ok ? (npdm[0x0C] >> 1) & 7 : -1;
     u64 title = facts.title_id ? facts.title_id : NpdmProgramId(npdm);
-    const bool switch2 = !bits32 && FirstWord(main) == 1;
-    const int kind = bits32 ? 4 : !switch2 ? 1 : (title >> 56) == 0x04 ? 2 : 3;
+    // an enhanced edition is a 0100 title running a native 0400 program (its main.npdm's ACI0). The program's own id decides it,
+    // not the code's first word: a Switch 1 game compressed with ZBIC (firmware 22.0.0+) reads as a Switch 2 game's by that
+    // word alone (#63, EA SPORTS FC 27). When the id couldn't be read, the first word is the fall-back (kind.h).
+    const long long first_word = FirstWord(main);
+    const int kind = ClassifyKind(bits32, first_word, title, NpdmProgramId(npdm));
     u64 save = 0, journal = 0;
     if (facts.nacp.size() >= 0x3090) {
         save = Rd64(facts.nacp.data() + 0x3080);
