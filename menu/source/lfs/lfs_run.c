@@ -13,6 +13,7 @@
 #include "lfs_core.h"
 #include "lfs_donor.h"
 #include "lfs_run.h"
+#include "lfs_reports.h"
 
 #include <strings.h>
 
@@ -276,6 +277,7 @@ static int states_clash(u64 *folder) {
 
 int lfs_put_back(char *msg, size_t size) {
     msg[0] = 0;
+    run_reports();  // (what ended the last game started, by the console's error reports: lfs_reports.h)
     if (!lfs_in_place()) return 0;
     u64 clash = 0;
     if (states_clash(&clash)) {
@@ -1030,7 +1032,10 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
             else if (G->saves)
                 say(G->sdsaves ? "saves: straight from the card needs kaiHEN 20261201 or later: swapped with the title's instead\n"
                                : "saves on the card: off (the game's options): swapped with the title's, as before\n");
-            saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title) == 2;
+            char standin_log[300];
+            snprintf(standin_log, sizeof standin_log, "%s/standin-log.txt", G->data);
+            remove(standin_log);  // (this start's alone)
+            saves_on_card = standin_in(at, STANDIN_NSO, title_services(donor), sv, G->title, G->home, standin_log) == 2;
             if (sv && !saves_on_card) say("saves: the module on the card can't serve them (an earlier one?): swapped with the title's instead\n");
         }
         else say(G->kind == 4 ? "the service stand-in isn't put in a 32-bit game (it is 64-bit code): a service the title doesn't allow is refused\n"
@@ -1307,6 +1312,10 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     char dname[256] = {0};
     name_of(donor, dname, sizeof dname);
     if (!dname[0]) snprintf(dname, sizeof dname, "the title %016llx", (unsigned long long)donor);
+    // (how the donor starts, which names the folder kaiHEN reads: run_id, lfs_donor.h)
+    say("%016llx: a Switch 2 Edition of its own: %s; runs as %016llx, %s\n", (unsigned long long)donor,
+        (donor >> 56) == 0x01 && switch2_edition(donor) ? "yes" : "no", (unsigned long long)run_id(donor),
+        is_edition(donor) ? "an enhanced edition" : is_compat(donor) ? "a title of the earlier console" : "a native title");
     if (standin_old(donor) == 2) {
         say("the service stand-in on the card (" STANDIN_NSO ") is an earlier one, which closes a native game as it starts: not started\n");
         snprintf(msg, size, "The service stand-in on the card (/nx2-flow/standin.nso) is an earlier one, which closes a Switch 2 game as it "
@@ -1400,6 +1409,7 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
     } else {
         say("saves: the console's own (the game runs in place of itself; no slot chosen for that): nothing swapped\n");
     }
+    run_mark(g, donor);  // (its time, for the console's error reports at the menu's next start: lfs_reports.h)
     if (card_out) {
         snprintf(msg, size, "%s is set up in place of %s, which isn't here now. In this order:\n1. Close this title: HOME, then X. Don't take "
                  "any game card out before it is closed.\n2. Insert the game card of %s (or download it).\n3. Start %s from HOME: it "
@@ -1407,15 +1417,18 @@ int lfs_launch(const LfsGame *g, char *msg, size_t size) {
         result = 1;
         goto end;
     }
-    Result rc;
+    // (opened over the donor itself: the system can't be asked to start the title that runs, and restarting it in place
+    // (appletRestartProgram) never came back. It is closed and started from HOME instead, as with a game card)
     if (folder_of(donor) == folder_of(host)) {
-        rc = appletRestartProgram(NULL, 0);
-        say("the program restarted (the same title): %x\n", rc);
-        if (R_FAILED(rc)) rc = appletRequestLaunchApplication(donor, NULL), say("  asked to start it instead: %x\n", rc);
-    } else {
-        rc = appletRequestLaunchApplication(donor, NULL);
-        say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
+        say("the menu runs over the donor itself: it is to be closed and started again from HOME\n");
+        snprintf(msg, size, "%s is set up in place of %s, the title nx2-flow is open over now. Close this title (HOME, then X), "
+                 "then start %s from HOME: it starts %s.\nTo undo it instead, open nx2-flow again: it puts everything back.",
+                 g->name, dname, dname, g->name);
+        result = 1;
+        goto end;
     }
+    const Result rc = appletRequestLaunchApplication(donor, NULL);
+    say("asked the system to start %016llx: %x\n", (unsigned long long)donor, rc);
     if (R_FAILED(rc)) {
         say("not started: the game stays in the donor's place\n");
         snprintf(msg, size, "%s is set up in place of %s, which couldn't be started from here. Close this title (HOME, then X), then start "

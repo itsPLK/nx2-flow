@@ -592,10 +592,11 @@ void ScanUsbDrive() {
                 break;
             }
             // its folder on the card: the drive's folder's name (another of the same name gets the one above it too)
-            std::string name = FolderNameFor(dir.substr(dir.rfind('/') + 1), "game");
+            const std::string parent = pc ? kPcGames : kUsbGames;
+            std::string name = FolderNameFor(dir.substr(dir.rfind('/') + 1), "game", parent);
             if (names.count(name)) {
                 const std::size_t up = dir.rfind('/', dir.rfind('/') - 1);
-                name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game");
+                name = FolderNameFor(dir.substr(up + 1, dir.rfind('/') - up - 1) + " - " + name, "game", parent);
             }
             names.insert(name);
             const std::string home = std::string{pc ? kPcGames : kUsbGames} + "/" + name;
@@ -1641,7 +1642,7 @@ void App::OpenDump() {
 }
 
 void App::BeginDump(bool layered) {
-    const std::string name = FolderNameFor(unpacking.title, "Game card");
+    const std::string name = FolderNameFor(unpacking.title, "Game card", games_folder);
     std::string into = games_folder + "/" + name + (layered ? "" : ".xci");
     if (Exists(into)) {
         into = games_folder + "/" + name + " [" + std::to_string(static_cast<long long>(time * 1000)) + "]" + (layered ? "" : ".xci");
@@ -2114,7 +2115,7 @@ void App::AskUnpack(const Game& game) {
                                    : "NUP file";
     const std::string after =
         keep ? (card && unpack_games > 1 ? what + " is kept (it holds other games)." : what + " is kept (Extraction says so).")
-             : what + " is deleted, to keep room" + (nsp ? "" : ", and with it the game's added content") +
+             : what + " is deleted, to keep room" + (nsp ? "" : " (its added content is unpacked too, beside the game)") +
                    " (Extraction can say to keep it).";
     PutQuestion(Ask::Unpack, "Unpack it for LayeredFS?",
                 "Started through kaiHEN's LayeredFS, a game runs as on its own console, in place of a title installed on it. For that, "
@@ -2125,7 +2126,7 @@ void App::AskUnpack(const Game& game) {
 }
 
 void App::BeginUnpack() {
-    std::string name = FolderNameFor(unpacking.title, unpacking.id.empty() ? std::string{"game"} : unpacking.id);
+    std::string name = FolderNameFor(unpacking.title, unpacking.id.empty() ? std::string{"game"} : unpacking.id, games_folder);
     std::string into = games_folder + "/" + name;
     if (Exists(into)) {
         into += " [" + (unpacking.id.empty() ? std::to_string(static_cast<long long>(time * 1000)) : unpacking.id) + "]";

@@ -559,12 +559,47 @@ bool IsGameFolder(const std::string& card_path) {
            (Exists(card_path + "/romfs.bin") || IsFolder(card_path + "/romfs"));
 }
 
-std::string FolderNameFor(const std::string& title, const std::string& fallback) {
+namespace {
+
+/// `title` made fit for a folder of the card: no characters the card refuses, at most 80 bytes (never half a character), no
+/// dots or spaces at its ends. `ascii`: nothing but ASCII, the other characters left out.
+std::string FolderName(const std::string& title, bool ascii) {
+    // (punctuation that titles have and the console's card refuses in a name, though it takes most others: e.g. "–" in
+    // "Kirby and the Forgotten Land – Nintendo Switch 2 Edition", "’" and "ß" too; "é", "™" or Japanese pass)
+    static const struct {
+        const char* from;
+        const char* to;
+    } kFold[] = {{"\xE2\x80\x90", "-"}, {"\xE2\x80\x91", "-"}, {"\xE2\x80\x92", "-"}, {"\xE2\x80\x93", "-"},
+                 {"\xE2\x80\x94", "-"}, {"\xE2\x80\x95", "-"}, {"\xE2\x80\x98", "'"}, {"\xE2\x80\x99", "'"},
+                 {"\xE2\x80\x9A", "'"}, {"\xE2\x80\x9C", ""},  {"\xE2\x80\x9D", ""},  {"\xE2\x80\xA6", "..."},
+                 {"\xC2\xA0", " "},      {"\xC3\x9F", "ss"}};
     std::string name;
-    for (const char ch : title) {
-        const bool bad = static_cast<unsigned char>(ch) < 0x20 || std::strchr("\\/:*?\"<>|", ch) != nullptr;
-        if (!bad && name.size() < 80) {
-            name += ch;
+    for (std::size_t k = 0; k < title.size();) {
+        std::string piece;
+        bool folded = false;
+        for (const auto& fold : kFold) {
+            if (title.compare(k, std::strlen(fold.from), fold.from) == 0) {
+                piece = fold.to;
+                k += std::strlen(fold.from);
+                folded = true;
+                break;
+            }
+        }
+        if (!folded) {
+            // (one whole character: its lead byte and the bytes that go on with it)
+            std::size_t n = 1;
+            while (k + n < title.size() && (static_cast<unsigned char>(title[k + n]) & 0xC0) == 0x80) {
+                ++n;
+            }
+            piece = title.substr(k, n);
+            k += n;
+            const unsigned char lead = static_cast<unsigned char>(piece[0]);
+            if (lead < 0x20 || lead == 0x7F || std::strchr("\\/:*?\"<>|", piece[0]) != nullptr || (ascii && lead >= 0x80)) {
+                piece.clear();
+            }
+        }
+        if (name.size() + piece.size() <= 80) {
+            name += piece;
         }
     }
     name = Trim(name);
@@ -574,7 +609,32 @@ std::string FolderNameFor(const std::string& title, const std::string& fallback)
     while (!name.empty() && (name[0] == '.' || name[0] == ' ')) {
         name.erase(0, 1);
     }
-    return name.empty() ? fallback : name;
+    return name;
+}
+
+/// Whether the card takes `name` for a folder in `card_folder`: one already there, or one made (and taken away again) to see.
+bool CardTakes(const std::string& card_folder, const std::string& name) {
+    const std::string path = OnCard(card_folder + "/" + name);
+    if (Exists(card_folder + "/" + name)) {
+        return true;
+    }
+    if (mkdir(path.c_str(), 0777) != 0) {
+        return false;
+    }
+    rmdir(path.c_str());
+    return true;
+}
+
+} // namespace
+
+std::string FolderNameFor(const std::string& title, const std::string& fallback, const std::string& card_folder) {
+    for (const bool ascii : {false, true}) {
+        const std::string name = FolderName(title, ascii);
+        if (!name.empty() && CardTakes(card_folder, name)) {
+            return name;
+        }
+    }
+    return fallback;
 }
 
 int CountGames(const std::string& card_path) {

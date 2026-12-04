@@ -425,6 +425,7 @@ struct NupToc {
     std::vector<u8> toc;
     u64 ndirs{}, nfiles{};
     std::size_t dirs_at{}, files_at{}, children_at{}, pool_at{}, pool_size{};
+    std::size_t repaired{}; // folders whose count of children was put right (RepairCounts)
 
     std::string Name(u32 off, u32 len) const {
         if (off + static_cast<u64>(len) > pool_size) {
@@ -472,6 +473,36 @@ struct NupToc {
     }
 };
 
+/// A folder whose count of children was written as 0 though it has some, put right. (A packer wrote one so: the romfs folder of
+/// Kirby and the Forgotten Land's game, its 14 children there but counted 0, so its 9386 files were left out of the unpack.)
+/// The folders' lists of children follow one another in the table, each where the one before ends, so a folder's count is
+/// where the next folder's list begins less where its own does: taken so only when every other folder keeps to that.
+void RepairCounts(NupToc& t) {
+    if (t.ndirs == 0 || t.pool_at < t.children_at) {
+        return;
+    }
+    const auto first = [&](u64 d) { return Rd32(t.toc.data() + t.dirs_at + 0x18 * d + 8); };
+    const auto count = [&](u64 d) { return Rd32(t.toc.data() + t.dirs_at + 0x18 * d + 12); };
+    // (the children's list ends where the names begin)
+    const u64 end = (t.pool_at - t.children_at) / 4;
+    std::vector<u64> wrong;
+    for (u64 d = 0; d < t.ndirs; ++d) {
+        const u64 next = d + 1 < t.ndirs ? first(d + 1) : end;
+        const u64 ends = static_cast<u64>(first(d)) + count(d);
+        if (ends == next || (d + 1 == t.ndirs && ends <= end)) { // (the last: the names may begin a little after)
+            continue;
+        }
+        if (count(d) != 0 || next < first(d) || d + 1 == t.ndirs) {
+            return; // (a table laid out some other way: left as it is)
+        }
+        wrong.push_back(d);
+    }
+    for (const u64 d : wrong) {
+        Wr32(t.toc.data() + t.dirs_at + 0x18 * d + 12, first(d + 1) - first(d));
+    }
+    t.repaired = wrong.size();
+}
+
 bool ReadToc(Nup::Reader& r, NupToc& t, std::string& error) {
     u8 head[0x80];
     if (!r.ReadAt(0, head, sizeof head) || std::memcmp(head, "NUP\x01", 4) != 0) {
@@ -505,6 +536,7 @@ bool ReadToc(Nup::Reader& r, NupToc& t, std::string& error) {
         const u8* q = p + 0x30 + 0x40 * k;
         t.packages.push_back({Rd64(q), Rd32(q + 8), Rd32(q + 12), Rd32(q + 16), Rd32(q + 20), q[0x18]});
     }
+    RepairCounts(t);
     return true;
 }
 
@@ -845,11 +877,37 @@ bool OpenRomfs(Out& out, const std::string& work, u64 size) {
 // ---------------------------------------------------------------------------------------------
 // A NUP container's game
 
+constexpr const char* kUnpackLog = "sdmc:/nx2-flow/unpack-log.txt";
+
+/// A line added to sdmc:/nx2-flow/unpack-log.txt (PlanNup starts it).
+void UnpackLog(const std::string& line) {
+    if (std::FILE* log = std::fopen(kUnpackLog, "ab")) {
+        std::fprintf(log, "%s\n", line.c_str());
+        std::fclose(log);
+    }
+}
+
+std::string Hex16(u64 v) {
+    char text[17];
+    std::snprintf(text, sizeof text, "%016llx", static_cast<unsigned long long>(v));
+    return text;
+}
+
+/// One added content's RomFS, made an image of its own (aoc/<its id>.bin, which the stand-in module serves to the game).
+struct NupAoc {
+    u64 id{};
+    std::map<std::string, std::pair<u64, u32>> files;  // romfs path -> (size, source)
+    std::vector<u64> numbers;                         // the sources: a file number each
+    RomLayout layout;
+};
+
 struct NupPlan {
     std::map<std::string, u64> modules;                    // exefs: name -> file number (the newest that has a program)
     std::map<std::string, std::pair<u64, u32>> files;       // romfs path -> (size, file number), later layers over earlier
     std::vector<u64> numbers;                              // the RomFS's sources: a file number each
     RomLayout layout;
+    std::vector<NupAoc> aocs;                              // the added contents (packages of kind 2), each an image
+    u64 upgrade{};                                         // a Switch 2 Edition's upgrade pack, its files the game's (PlanNup)
     u64 total{};                                           // bytes to write
 };
 
@@ -871,6 +929,21 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
         error = "it has no game in it (only added content)";
         return false;
     }
+    // A Switch 2 Edition of a Switch 1 game: its program is the application's second (04<id>001 for 01<id>000), and the game's
+    // package holds that program with the Switch 1 game's files; its own files, the Switch 2 Edition's whole RomFS, come in the
+    // upgrade pack, an added content of the Switch 1 game whose index is the program's (01<id+0x1000>001). That pack's files
+    // are laid over the package's (Kirby and the Forgotten Land - Nintendo Switch 2 Edition crashed without them).
+    const NupPackage* upgrade = nullptr;
+    const u64 game_id = layers[0]->title;
+    if (game_id >> 56 == 0x04 && (game_id & 0xFFF) != 0) {
+        const u64 pack = ((game_id & 0x00FFFFFFFFFFF000ull) | 0x0100000000000000ull) + 0x1000 + (game_id & 0xFFF);
+        for (const NupPackage& p : t.packages) {
+            if (p.kind == 2 && p.title == pack && p.romfs != 0xFFFFFFFF) {
+                upgrade = &p;
+            }
+        }
+    }
+    plan.upgrade = upgrade ? upgrade->title : 0;
     std::map<std::string, u64> files_of_path;
     for (const NupPackage* p : layers) {
         if (p->exefs != 0xFFFFFFFF) {
@@ -887,9 +960,14 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
                 plan.modules = std::move(mods);
             }
         }
-        if (p->romfs != 0xFFFFFFFF) {
+        // (the upgrade pack's files over the game package's: Kirby's pack is a superset of its package's, Super Mario Bros.
+        // Wonder's a subset of its, the same files, so the pack can't simply take the package's place)
+        for (const u32 romfs : {p->romfs, p->kind == 0 && upgrade ? upgrade->romfs : 0xFFFFFFFFu}) {
+            if (romfs == 0xFFFFFFFF) {
+                continue;
+            }
             std::vector<std::pair<std::string, u64>> list;
-            if (!t.Walk(p->romfs, "", list)) {
+            if (!t.Walk(romfs, "", list)) {
                 error = "its table of contents is damaged";
                 return false;
             }
@@ -898,8 +976,48 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
             }
         }
     }
+    // (what the container holds, for sdmc:/nx2-flow/unpack-log.txt: a package a line, and what this took from it)
+    if (std::FILE* log = std::fopen(kUnpackLog, "wb")) {
+        std::fprintf(log, "%zu packages (kind 0 game, 1 update, 2 added content)%s:\n", t.packages.size(),
+                     t.repaired ? (", " + std::to_string(t.repaired) + " folders' counts of children put right").c_str() : "");
+        for (const NupPackage& p : t.packages) {
+            std::vector<std::pair<std::string, u64>> ex, rom;
+            const bool ex_ok = p.exefs == 0xFFFFFFFF || t.Walk(p.exefs, "", ex);
+            const bool rom_ok = p.romfs == 0xFFFFFFFF || t.Walk(p.romfs, "", rom);
+            std::fprintf(log, "  %016llx kind %d version %u: exefs %s%zu files%s, romfs %s%zu files%s\n",
+                         static_cast<unsigned long long>(p.title), p.kind, p.version, p.exefs == 0xFFFFFFFF ? "none, " : "",
+                         ex.size(), ex_ok ? "" : " (damaged)", p.romfs == 0xFFFFFFFF ? "none, " : "", rom.size(),
+                         rom_ok ? "" : " (damaged)");
+            if (p.root != 0xFFFFFFFF) {
+                std::vector<std::pair<std::string, u64>> all;
+                t.Walk(p.root, "", all);
+                std::fprintf(log, "    under its root: %zu files", all.size());
+                std::size_t shown = 0;
+                std::string last_top;
+                for (const auto& [path, k] : all) {
+                    const std::string top = path.substr(0, path.find('/'));
+                    if (top != last_top && shown++ < 16) {
+                        std::fprintf(log, "%s%s", shown == 1 ? ": " : ", ", top.c_str());
+                    }
+                    last_top = top;
+                }
+                std::fprintf(log, "\n");
+            }
+        }
+        if (upgrade) {
+            std::fprintf(log, "a Switch 2 Edition: the upgrade pack %016llx's files are laid over the game package's\n",
+                         static_cast<unsigned long long>(upgrade->title));
+        }
+        std::fprintf(log, "taken: %zu modules, %zu romfs files\n", plan.modules.size(), files_of_path.size());
+        std::fclose(log);
+    }
     if (!plan.modules.count("main")) {
         error = "it has no program (an exefs folder with \"main\" in it)";
+        return false;
+    }
+    if (files_of_path.empty()) {
+        // (a game always has files; a folder without them would be no game, and the container would be deleted for it)
+        error = "no game files (romfs) were found in it: what it holds is in /nx2-flow/unpack-log.txt";
         return false;
     }
     for (const auto& [path, k] : files_of_path) {
@@ -913,7 +1031,50 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
         plan.total += t.File(k).size;
     }
     plan.total += plan.layout.size;
+    // the added contents: a game asks for them by their ids (aoc:u, then fsp-srv's OpenDataStorageByDataId), which LayeredFS
+    // doesn't serve; each is an image of its own for the stand-in module to
+    for (const NupPackage& p : t.packages) {
+        std::vector<std::pair<std::string, u64>> list;
+        if (p.kind != 2 || p.romfs == 0xFFFFFFFF || !p.title || p.title == plan.upgrade || !t.Walk(p.romfs, "", list) ||
+            list.empty()) {
+            continue;
+        }
+        NupAoc aoc;
+        aoc.id = p.title;
+        for (auto& [path, k] : list) {
+            aoc.files[path] = {t.File(k).size, static_cast<u32>(aoc.numbers.size())};
+            aoc.numbers.push_back(k);
+        }
+        if (!LayOut(aoc.files, aoc.layout, error)) {
+            error = "its added content " + Hex16(p.title) + ": " + error;
+            return false;
+        }
+        plan.total += aoc.layout.size;
+        plan.aocs.push_back(std::move(aoc));
+    }
     return true;
+}
+
+/// A RomFS image written: its tables, and each file's bytes from the container where the layout puts them.
+bool WriteImage(Nup::Reader& r, const NupToc& toc, const RomLayout& layout, const std::vector<u64>& numbers, Out& out,
+                std::string& error) {
+    bool ok = out.Write(layout.head.data(), layout.head.size());
+    u64 at = 0;
+    for (const RomLayout::Piece& piece : layout.order) {
+        if (!ok) {
+            break;
+        }
+        ok = out.Zeros(piece.offset - at);
+        const NupFile f = toc.File(numbers[piece.source]);
+        ok = ok && CopyNupFile(r, f, out, error, toc.Name(f.name_off, f.name_len));
+        at = piece.offset + piece.size;
+    }
+    ok = ok && out.Write(layout.tail.data(), layout.tail.size()) && out.Close();
+    if (ok && out.written != layout.size) {
+        error = "an image came out " + std::to_string(out.written) + " bytes for " + std::to_string(layout.size);
+        ok = false;
+    }
+    return ok;
 }
 
 void RunNup(std::vector<Nup::Part> parts, std::string into) {
@@ -965,25 +1126,36 @@ void RunNup(std::vector<Nup::Part> parts, std::string into) {
     if (ok && !plan.files.empty()) {
         Stage("The game's files (" + std::to_string(plan.files.size()) + ")");
         Out out;
-        ok = OpenRomfs(out, work, plan.layout.size) && out.Write(plan.layout.head.data(), plan.layout.head.size());
-        u64 at = 0;
-        for (const RomLayout::Piece& piece : plan.layout.order) {
-            if (!ok) {
-                break;
-            }
-            ok = out.Zeros(piece.offset - at);
-            const u64 k = plan.numbers[piece.source];
-            const NupFile f = toc.File(k);
-            ok = ok && CopyNupFile(r, f, out, error, toc.Name(f.name_off, f.name_len));
-            at = piece.offset + piece.size;
-        }
-        ok = ok && out.Write(plan.layout.tail.data(), plan.layout.tail.size()) && out.Close();
-        if (ok && out.written != plan.layout.size) {
-            error = "romfs.bin came out " + std::to_string(out.written) + " bytes for " + std::to_string(plan.layout.size);
-            ok = false;
-        }
+        ok = OpenRomfs(out, work, plan.layout.size) && WriteImage(r, toc, plan.layout, plan.numbers, out, error);
         if (!ok && error.empty()) {
             error = "romfs.bin couldn't be written (is the card full?)";
+        }
+    }
+    // (each one file: the stand-in module reads it as one; on a card that takes no file of 4 GB, a larger one is left out)
+    if (ok && !plan.aocs.empty()) {
+        ok = mkdir((work + "/aoc").c_str(), 0777) == 0;
+        if (!ok) {
+            error = "the folder of its added content couldn't be made";
+        }
+    }
+    for (std::size_t k = 0; ok && k < plan.aocs.size(); ++k) {
+        const NupAoc& aoc = plan.aocs[k];
+        const std::string name = "aoc/" + Hex16(aoc.id) + ".bin";
+        if (!TakesSize(work, aoc.layout.size)) {
+            UnpackLog("left out: " + name + ", " + std::to_string(aoc.layout.size >> 20) +
+                      " MB, which this card (FAT32) takes no file of");
+            g_done += aoc.layout.size;
+            continue;
+        }
+        Stage("Its added content (" + std::to_string(k + 1) + " of " + std::to_string(plan.aocs.size()) + "): " + name);
+        Out out;
+        ok = out.Open(work + "/" + name) && WriteImage(r, toc, aoc.layout, aoc.numbers, out, error);
+        if (!ok && error.empty()) {
+            error = name + " couldn't be written (is the card full?)";
+        }
+        if (ok) {
+            UnpackLog("written: " + name + ", " + std::to_string(aoc.layout.size >> 20) + " MB, " +
+                      std::to_string(aoc.files.size()) + " files");
         }
     }
     if (ok) {
