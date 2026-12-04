@@ -516,6 +516,23 @@ static void traceBeat(void) {
     logSay("\n"), logFlush();
 }
 
+// Services kept from the game: with a file "deny" beside the log (savesOpen), its names (one a line) are never asked of
+// SM; SM's refusal is made instead, and the module stands in for them (even for those it otherwise leaves refused). To
+// tell whether a service is what stops a game, or the console.
+static char deny_names[16][9];
+static u32 deny_count;
+static int denied(const char* name) {
+    for (u32 k = 0; k < deny_count; k++) {
+        u32 same = 1;
+        for (u32 c = 0; c < 9 && same; c++) {
+            same = deny_names[k][c] == name[c];
+            if (same && !name[c]) break;
+        }
+        if (same) return 1;
+    }
+    return 0;
+}
+
 /// A request sent to the kernel. When it asked SM for a service (in either
 /// form) and SM refused it, the answer is made over into a session of the
 /// module's, if the service is one to stand in for.
@@ -546,7 +563,19 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
         logSay("\n"), logFlush();
     }
     const int in_flight = trace_on ? flightOut(h, object, cmd) : -1;
-    const u32 rc = user_buffer ? svcSendSyncRequestWithUserBuffer(m, size, h) : svcSendSyncRequest(h);
+    const int deny = asks && denied(name);
+    u32 rc = 0;
+    if (deny) {  // (SM's refusal, as SM writes it: the service never asked)
+        if (q) {
+            saveAnswerPlain(m, 0x1015, 0);
+        } else {
+            zero(m, 0x100);
+            put32(m + 4, 1), put32(m + 8, 0x1015);
+        }
+        logSay("service "), logSay(name), logSay(": kept from the game (the file deny)\n"), logFlush();
+    } else {
+        rc = user_buffer ? svcSendSyncRequestWithUserBuffer(m, size, h) : svcSendSyncRequest(h);
+    }
     flightBack(in_flight);
     if (trace_on) {  // (the beat writes with the message buffer kept: the answer stays)
         traceBeat();
@@ -610,7 +639,7 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
     if (!aoc && said != 0x1015) return rc;
     for (u32 k = 0; k < 8; k++)
         if (name[k] && (name[k] < 0x20 || name[k] >= 0x7F)) return rc;
-    if (!name[0] || (!aoc && (neverStood(name) || otherFormLikely(name)))) return rc;
+    if (!name[0] || (!aoc && !deny && (neverStood(name) || otherFormLikely(name)))) return rc;
 
     u32 index = __atomic_load_n(&stood_count, __ATOMIC_RELAXED);
     int claimed = 0;
@@ -1549,12 +1578,42 @@ static void savesOpen(void) {
         n = slash;
         for (; *tail; tail++) t[n++] = *tail;
         for (u32 k = n; k < sizeof t; k++) t[k] = 0;
-        const Handle h = aocOpen(t, 1);
+        Handle h = aocOpen(t, 1);
         if (h) {
             svcCloseHandle(h);
             trace_on = 1;
             trace_start = trace_beat = tick();
             logSay(", the trace on (each request written here before it is sent)");
+        }
+        static const char deny_tail[] = "deny";
+        for (u32 k = 0; k < sizeof deny_tail; k++) t[slash + 1 + k] = deny_tail[k];
+        for (u32 k = slash + sizeof deny_tail + 1; k < sizeof t; k++) t[k] = 0;
+        h = aocOpen(t, 1);
+        if (h) {
+            static char text[256];
+            u64 got = 0;
+            Service file;
+            serviceCreate(&file, h);
+            const struct { u32 option, pad; s64 offset; u64 size; } in = {0, 0, 0, sizeof text - 1};
+            if (R_FAILED(serviceDispatchInOut(&file, 0, in, got, .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out},
+                                              .buffers = {{text, sizeof text - 1}})))
+                got = 0;
+            svcCloseHandle(h);
+            for (u32 at = 0; at < got && deny_count < 16;) {
+                while (at < got && (text[at] == '\n' || text[at] == '\r' || text[at] == ' ')) at++;
+                u32 n = 0;
+                char* d = deny_names[deny_count];
+                while (at < got && text[at] != '\n' && text[at] != '\r' && text[at] != ' ') {
+                    if (n < 8) d[n] = text[at];
+                    n++, at++;
+                }
+                if (n && n <= 8) {
+                    logSay(", kept from the game: "), logSay(d);
+                    deny_count++;
+                } else {
+                    for (u32 k = 0; k < 9; k++) d[k] = 0;
+                }
+            }
         }
     }
     logSay("\n"), logFlush();
