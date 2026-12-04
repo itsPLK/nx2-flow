@@ -932,7 +932,7 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
     // A Switch 2 Edition of a Switch 1 game: its program is the application's second (04<id>001 for 01<id>000), and the game's
     // package holds that program with the Switch 1 game's files; its own files, the Switch 2 Edition's whole RomFS, come in the
     // upgrade pack, an added content of the Switch 1 game whose index is the program's (01<id+0x1000>001). That pack's files
-    // are then the game's (Kirby and the Forgotten Land - Nintendo Switch 2 Edition ran with them, and crashed with the others).
+    // are laid over the package's (Kirby and the Forgotten Land - Nintendo Switch 2 Edition crashed without them).
     const NupPackage* upgrade = nullptr;
     const u64 game_id = layers[0]->title;
     if (game_id >> 56 == 0x04 && (game_id & 0xFFF) != 0) {
@@ -960,8 +960,12 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
                 plan.modules = std::move(mods);
             }
         }
-        const u32 romfs = p->kind == 0 && upgrade ? upgrade->romfs : p->romfs;  // (the upgrade pack's in the game's place)
-        if (romfs != 0xFFFFFFFF) {
+        // (the upgrade pack's files over the game package's: Kirby's pack is a superset of its package's, Super Mario Bros.
+        // Wonder's a subset of its, the same files, so the pack can't simply take the package's place)
+        for (const u32 romfs : {p->romfs, p->kind == 0 && upgrade ? upgrade->romfs : 0xFFFFFFFFu}) {
+            if (romfs == 0xFFFFFFFF) {
+                continue;
+            }
             std::vector<std::pair<std::string, u64>> list;
             if (!t.Walk(romfs, "", list)) {
                 error = "its table of contents is damaged";
@@ -1001,7 +1005,7 @@ bool PlanNup(Nup::Reader& r, NupToc& t, NupPlan& plan, std::string& error) {
             }
         }
         if (upgrade) {
-            std::fprintf(log, "a Switch 2 Edition: the upgrade pack %016llx's files are the game's (its package's are the Switch 1 game's)\n",
+            std::fprintf(log, "a Switch 2 Edition: the upgrade pack %016llx's files are laid over the game package's\n",
                          static_cast<unsigned long long>(upgrade->title));
         }
         std::fprintf(log, "taken: %zu modules, %zu romfs files\n", plan.modules.size(), files_of_path.size());
