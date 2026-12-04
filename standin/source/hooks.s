@@ -25,6 +25,9 @@
     ENTRY standinEntry18, 0x18
     ENTRY standinEntry21, 0x21
     ENTRY standinEntry22, 0x22
+    ENTRY standinEntry1a, 0x1a
+    ENTRY standinEntry1c, 0x1c
+    ENTRY standinEntry34, 0x34
 
 // The entry made the frame, kept x16 and x17 in it (an SDK's inline system
 // call may keep values in them across the call) and put the call's number in
@@ -97,4 +100,4 @@ standinCommon:
 .global standinTrampolines
 .hidden standinTrampolines
 standinTrampolines:
-    .fill 64 * 4, 4, 0xd4200000
+    .fill 128 * 4, 4, 0xd4200000

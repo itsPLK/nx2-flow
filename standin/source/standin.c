@@ -47,8 +47,11 @@ extern void standinEntry17(void);
 extern void standinEntry18(void);
 extern void standinEntry21(void);
 extern void standinEntry22(void);
+extern void standinEntry1a(void);
+extern void standinEntry1c(void);
+extern void standinEntry34(void);
 extern u32 standinTrampolines[];
-#define MAX_SITES 64
+#define MAX_SITES 128
 
 /// The services the game's description lets it open, written into this
 /// module's file by the tool that installs it (its data segment is stored
@@ -454,13 +457,20 @@ static void traceMine(u32 h, const char* what) {
 // The heartbeat (with the trace): every 2 seconds a line with the time, how many requests were sent, and each one still
 // unanswered after a second (of whatever kind: a repeat isn't told above). When the console stops, the last lines say
 // when, and what the game was waiting on.
-#define FLIGHT 64
+// With the trace the game's waits are kept here too (on handles, on a lock, on a condition, on an address), and a thread of
+// the module's own (watchStart) beats when the game's threads make no call: when they all stop, it says on what.
+#define FLIGHT 128
+enum { FlightIpc, FlightWait, FlightLock, FlightCondition, FlightAddress };
 static struct {
     u64 thread;  // (its message buffer's address: one a thread)
     u32 h, object, cmd;
+    u32 tag;     // (the thread's handle, when a lock told it)
+    u8 kind;
     u64 since;   // (the tick it was sent; 0: answered)
 } flight[FLIGHT];
 static u64 trace_start, trace_beat, trace_requests;
+static u64 beat_sent;  // (the requests at the last beat)
+static u32 beat_quiet, beat_count;
 
 static u64 tick(void) {
     u64 t;
@@ -469,51 +479,110 @@ static u64 tick(void) {
 }
 #define TICKS 19200000ull  // (a second)
 
-static int flightOut(u32 h, u32 object, u32 cmd) {
+static int flightKind(u8 kind, u32 h, u32 object, u32 cmd, u32 tag) {
     const u64 me = (u64)(uintptr_t)tls();
     const u64 now = tick();
     saveTake();
     int at = -1;
     for (int k = 0; k < FLIGHT && at < 0; k++)
         if (flight[k].thread == me) at = k;
-    for (int k = 0; k < FLIGHT && at < 0; k++)
-        if (!flight[k].since) at = k;
-    if (at >= 0) flight[at].thread = me, flight[at].h = h, flight[at].object = object, flight[at].cmd = cmd, flight[at].since = now;
-    trace_requests++;
+    if (at < 0)
+        for (int k = 0; k < FLIGHT && at < 0; k++)
+            if (!flight[k].since) at = k, flight[k].tag = 0;
+    if (at >= 0) {
+        flight[at].thread = me, flight[at].h = h, flight[at].object = object, flight[at].cmd = cmd, flight[at].kind = kind;
+        if (tag) flight[at].tag = tag;
+        flight[at].since = now;
+    }
+    if (kind == FlightIpc) trace_requests++;
     saveGive();
     return at;
 }
+static int flightOut(u32 h, u32 object, u32 cmd) { return flightKind(FlightIpc, h, object, cmd, 0); }
 static void flightBack(int at) {
     if (at >= 0) __atomic_store_n(&flight[at].since, 0, __ATOMIC_RELEASE);
 }
 
-static void traceBeat(void) {
+/// watch: called by the module's own thread. Every 2 seconds: with requests made since the last beat, those unanswered for a
+/// second; with none (the game's threads quiet), every thread's wait of a second or more, of whatever kind.
+static void traceBeat(int watch) {
     if (!trace_on) return;
     const u64 now = tick();
     saveTake();
     const int due = now - trace_beat >= 2 * TICKS;
     if (due) trace_beat = now;
+    const u64 sent = trace_requests;
+    const int quiet = due && sent == beat_sent;
+    if (due) beat_sent = sent, beat_quiet = quiet ? beat_quiet + 1 : 0, beat_count++;
+    const u32 quiet_for = beat_quiet;
+    const int all = quiet || beat_count % 5 == 0;
     saveGive();
     if (!due) return;
-    struct { u32 h, object, cmd, ms; } late[8];
+    // (a long stop: told the first 8 beats, then every 30th)
+    if (quiet && quiet_for > 8 && quiet_for % 30) return;
+    struct { u32 h, object, cmd, tag, ms; u8 kind; } late[32];
     u32 n = 0;
     saveTake();
-    const u64 sent = trace_requests;
-    for (int k = 0; k < FLIGHT && n < 8; k++) {
+    for (int k = 0; k < FLIGHT && n < 32; k++) {
         const u64 since = flight[k].since;
-        if (since && now - since >= TICKS)
-            late[n].h = flight[k].h, late[n].object = flight[k].object, late[n].cmd = flight[k].cmd,
-            late[n++].ms = (u32)((now - since) / (TICKS / 1000));
+        if (!since || now - since < TICKS || (!all && flight[k].kind != FlightIpc)) continue;
+        late[n].h = flight[k].h, late[n].object = flight[k].object, late[n].cmd = flight[k].cmd, late[n].tag = flight[k].tag;
+        late[n].kind = flight[k].kind, late[n++].ms = (u32)((now - since) / (TICKS / 1000));
     }
     saveGive();
     logSay("| "), logHex((now - trace_start) / TICKS), logSay("s, requests "), logHex(sent);
+    if (quiet) logSay(" (none since the last beat"), logSay(watch ? ", told by the module's thread)" : ")");
     for (u32 k = 0; k < n; k++) {
         const char* name = traceName(late[k].h);
-        logSay("; unanswered: "), logSay(name[0] ? name : "?"), logSay(" "), logHex(late[k].h);
-        if (late[k].object) logSay(" object "), logHex(late[k].object);
-        logSay(" command "), logHex(late[k].cmd), logSay(" for "), logHex(late[k].ms), logSay("ms");
+        switch (late[k].kind) {
+        case FlightIpc:
+            logSay("; unanswered: "), logSay(name[0] ? name : "?"), logSay(" "), logHex(late[k].h);
+            if (late[k].object) logSay(" object "), logHex(late[k].object);
+            logSay(" command "), logHex(late[k].cmd);
+            break;
+        case FlightWait:
+            logSay("; a wait on "), logSay(name[0] ? name : "?"), logSay(":"), logHex(late[k].h);
+            if (late[k].object > 1) logSay(" and "), logHex(late[k].object - 1), logSay(" more");
+            break;
+        case FlightLock:
+            logSay("; a lock at "), logHex(late[k].object), logSay(" held by thread "), logHex(late[k].h & ~0x40000000u);
+            break;
+        case FlightCondition:
+            logSay("; a condition at "), logHex(late[k].object), logSay(" (its lock "), logHex(late[k].h), logSay(")");
+            break;
+        default:
+            logSay("; an address "), logHex(late[k].object), logSay(" (type "), logHex(late[k].cmd), logSay(")");
+            break;
+        }
+        if (late[k].tag) logSay(" by thread "), logHex(late[k].tag);
+        logSay(" for "), logHex(late[k].ms), logSay("ms");
     }
     logSay("\n"), logFlush();
+}
+
+// The module's own thread, with the trace: it sleeps, and beats when the game's threads don't.
+static u8 watch_stack[0x4000] __attribute__((aligned(16)));
+static void watchMain(void* arg) {
+    (void)arg;
+    for (;;) {
+        svcSleepThread(2100000000ull);
+        traceBeat(1);
+    }
+}
+/// The priority it was started with (0: not started), or the last result.
+static u32 watchStart(Result* rc_out) {
+    static const int priorities[] = {0x18, 0x20, 0x2C, 0x3B};
+    Result rc = 0;
+    for (u32 k = 0; k < sizeof priorities / sizeof *priorities; k++) {
+        Handle h = INVALID_HANDLE;
+        rc = svcCreateThread(&h, (void*)watchMain, 0, watch_stack + sizeof watch_stack, priorities[k], -2);
+        if (R_FAILED(rc)) continue;
+        rc = svcStartThread(h);
+        if (R_SUCCEEDED(rc)) return (u32)priorities[k];
+        svcCloseHandle(h);
+    }
+    *rc_out = rc;
+    return 0;
 }
 
 // Services kept from the game: with a file "deny" beside the log (savesOpen), its names (one a line) are never asked of
@@ -579,7 +648,7 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
     }
     flightBack(in_flight);
     if (trace_on) {  // (the beat writes with the message buffer kept: the answer stays)
-        traceBeat();
+        traceBeat(0);
     }
     if (rc) {
         if (traced) logSay("  < the kernel said "), logHex(rc), logSay("\n");
@@ -1279,7 +1348,10 @@ void standinEntry17(void) {}
 void standinEntry18(void) {}
 void standinEntry21(void) {}
 void standinEntry22(void) {}
-u32 standinTrampolines[64 * 4];
+void standinEntry1a(void) {}
+void standinEntry1c(void) {}
+void standinEntry34(void) {}
+u32 standinTrampolines[MAX_SITES * 4];
 #if STANDIN_DIAG == 8
 // (build 8: build 7 with its code made longer than a page, by instructions that do nothing and are never run)
 __asm__(".section .text.pad8, \"ax\"\n"
@@ -1317,6 +1389,9 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
         r[1] = (u64)(s64)index;
         return;
     }
+    case 0x1A: r[0] = svcArbitrateLock((u32)r[0], (u32*)r[1], (u32)r[2]); return;
+    case 0x1C: r[0] = svcWaitProcessWideKeyAtomic((u32*)r[0], (u32*)r[1], (u32)r[2], r[3]); return;
+    case 0x34: r[0] = svcWaitForAddress((void*)r[0], (u32)r[1], (s64)r[2], (s64)r[3]); return;
     }
     return;
 #endif
@@ -1398,18 +1473,42 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
             }
             logSay("\n");
         }
-        traceBeat();
+        traceBeat(0);
         logFlush();  // (a wait: the message buffer holds nothing)
+        const int waited = trace_on && all && count > 0 && r[3] >= 1000000000ull
+                               ? flightKind(FlightWait, all[0], (u32)count, 0, 0) : -1;
         if (!mine) {
             r[0] = svcWaitSynchronization(&index, (const Handle*)all, count, r[3]);
             r[1] = (u64)(s64)index;
+            flightBack(waited);
             return;
         }
         // The module's handles never signal: the wait goes on for the
         // kernel's alone (with none, until its time is up).
         const u32 rc = svcWaitSynchronization(&index, (const Handle*)real, (s32)used, r[3]);
+        flightBack(waited);
         r[0] = rc;
         r[1] = !rc && index >= 0 && (u32)index < used ? place[index] : (u64)(s64)index;
+        return;
+    }
+    // (patched with the trace only, installLocks: kept as waits, each passed on as it came)
+    case 0x1A: {  // ArbitrateLock: w0 the holder's tag, x1 the lock, w2 the caller's own
+        const int at = trace_on ? flightKind(FlightLock, (u32)r[0], (u32)r[1], 0, (u32)r[2]) : -1;
+        r[0] = svcArbitrateLock((u32)r[0], (u32*)r[1], (u32)r[2]);
+        flightBack(at);
+        return;
+    }
+    case 0x1C: {  // WaitProcessWideKeyAtomic: x0 the lock, x1 the condition, w2 the caller's tag, x3 the timeout
+        const int at = trace_on && r[3] >= 1000000000ull ? flightKind(FlightCondition, (u32)r[0], (u32)r[1], 0, (u32)r[2]) : -1;
+        r[0] = svcWaitProcessWideKeyAtomic((u32*)r[0], (u32*)r[1], (u32)r[2], r[3]);
+        flightBack(at);
+        return;
+    }
+    case 0x34: {  // WaitForAddress: x0 the address, w1 the type, x2 the value, x3 the timeout
+        const int at = trace_on && (s64)r[3] < 0 ? flightKind(FlightAddress, 0, (u32)r[0], (u32)r[1], 0)
+                       : trace_on && r[3] >= 1000000000ull ? flightKind(FlightAddress, 0, (u32)r[0], (u32)r[1], 0) : -1;
+        r[0] = svcWaitForAddress((void*)r[0], (u32)r[1], (s64)r[2], (s64)r[3]);
+        flightBack(at);
         return;
     }
     }
@@ -1445,7 +1544,11 @@ static struct {
     u32 site_payload[2 * MAX_SITES];
     u64 sites[MAX_SITES];
     u32 numbers[MAX_SITES];
+    u32 found;
 } work;
+// (the calls patched always; those after them (the locks') only with the trace, installLocks)
+#define ALWAYS_PATCHED 6
+static const u32 patch_numbers[] = {0x21, 0x22, 0x16, 0x12, 0x17, 0x18, 0x1A, 0x1C, 0x34};
 
 #ifdef STANDIN_DIAG
 static u32 diag_found, diag_rc_ro = 0xFFFFFFFF, diag_rc_attach = 0xFFFFFFFF, diag_rc_tramp = 0xFFFFFFFF, diag_rc_sites = 0xFFFFFFFF;
@@ -1460,24 +1563,33 @@ static int install(void) {
         R_FAILED(svcQueryMemory(&info, &page, (u64)(uintptr_t)nnSmGetServiceHandle)) ||
         info.perm != Perm_Rx || !info.size)
         return 0;
-    static const u32 numbers[] = {0x21, 0x22, 0x16, 0x12, 0x17, 0x18};
+    const u32* const numbers = patch_numbers;
     void (*const entries[])(void) = {standinEntry21, standinEntry22, standinEntry16,
-                                     standinEntry12, standinEntry17, standinEntry18};
+                                     standinEntry12, standinEntry17, standinEntry18,
+                                     standinEntry1a, standinEntry1c, standinEntry34};
+    const u32 kinds = sizeof patch_numbers / sizeof *patch_numbers;
     const u32* code = (const u32*)(uintptr_t)info.addr;
     const u64 words = info.size / 4;
     u32 found = 0;
-    for (u64 k = 0; k < words; k++) {
-        const u32 word = code[k];
-        if ((word & 0xFFE0001Fu) != 0xD4000001u) continue;
-        const u32 n = (word >> 5) & 0xFFFF;
-        u32 which = 0;
-        while (which < 6 && numbers[which] != n) which++;
-        if (which == 6) continue;
-        if (found == MAX_SITES) return 0;  // more than expected: leave the game as it is
-        work.sites[found] = info.addr + k * 4;
-        work.numbers[found++] = which;
-    }
+    // (the calls always patched first, as many as there were before the locks' were added (64); the locks' in the room
+    // left, those beyond it left alone: they are only for the trace)
+    for (int locks = 0; locks < 2; locks++)
+        for (u64 k = 0; k < words; k++) {
+            const u32 word = code[k];
+            if ((word & 0xFFE0001Fu) != 0xD4000001u) continue;
+            const u32 n = (word >> 5) & 0xFFFF;
+            u32 which = 0;
+            while (which < kinds && numbers[which] != n) which++;
+            if (which == kinds || (which >= ALWAYS_PATCHED) != locks) continue;
+            if (found == (locks ? MAX_SITES : 64u)) {
+                if (!locks) return 0;  // more than expected: leave the game as it is
+                break;
+            }
+            work.sites[found] = info.addr + k * 4;
+            work.numbers[found++] = which;
+        }
     if (!found) return 0;
+    work.found = found;
 
     const u64 tramp = (u64)(uintptr_t)standinTrampolines;
     for (u32 k = 0; k < found; k++) {
@@ -1527,18 +1639,45 @@ static int install(void) {
     if (R_SUCCEEDED(rc)) {
         // Then each call: its own instruction expected, a branch to its
         // trampoline written.
+        u32 w = 0;
         for (u32 k = 0; k < found; k++) {
-            work.writes[k] = (KaihenCodeWrite){work.sites[k], 4, KaihenCodeWriteFlag_CheckExpected};
-            work.site_payload[2 * k] = svcWord(numbers[work.numbers[k]]);
-            work.site_payload[2 * k + 1] = branch(work.sites[k], tramp + 16 * k, 0);
+            if (work.numbers[k] >= ALWAYS_PATCHED) continue;
+            work.writes[w] = (KaihenCodeWrite){work.sites[k], 4, KaihenCodeWriteFlag_CheckExpected};
+            work.site_payload[2 * w] = svcWord(numbers[work.numbers[k]]);
+            work.site_payload[2 * w + 1] = branch(work.sites[k], tramp + 16 * k, 0);
+            w++;
         }
-        rc = kaihenWriteCode(&ro, work.writes, found, work.site_payload, 8 * found, 0);
+        rc = w ? kaihenWriteCode(&ro, work.writes, w, work.site_payload, 8 * w, 0) : 0;
 #ifdef STANDIN_DIAG
         diag_rc_sites = rc;
 #endif
     }
     serviceClose(&ro);
     return R_SUCCEEDED(rc);
+}
+
+/// With the trace: the SDK's waits on locks, conditions and addresses patched too (their trampolines were written by
+/// install), so that the beats tell them. The sites patched, or ~0u when the write failed.
+static u32 installLocks(Result* rc_out) {
+    const u64 tramp = (u64)(uintptr_t)standinTrampolines;
+    u32 w = 0;
+    for (u32 k = 0; k < work.found; k++) {
+        if (work.numbers[k] < ALWAYS_PATCHED) continue;
+        work.writes[w] = (KaihenCodeWrite){work.sites[k], 4, KaihenCodeWriteFlag_CheckExpected};
+        work.site_payload[2 * w] = svcWord(patch_numbers[work.numbers[k]]);
+        work.site_payload[2 * w + 1] = branch(work.sites[k], tramp + 16 * k, 0);
+        w++;
+    }
+    if (!w) return 0;
+    Service ro;
+    Result rc = openRo(&ro);
+    if (R_SUCCEEDED(rc)) {
+        rc = kaihenAttachProcess(&ro);
+        if (R_SUCCEEDED(rc)) rc = kaihenWriteCode(&ro, work.writes, w, work.site_payload, 8 * w, 0);
+        serviceClose(&ro);
+    }
+    *rc_out = rc;
+    return R_SUCCEEDED(rc) ? w : ~0u;
 }
 
 /// The SD card opened for the saves, when the installing tool set their
@@ -1878,6 +2017,17 @@ __attribute__((visibility("hidden"))) void standinInit(void) {
     // save into the title's own. Ended here instead, before its main; the tool's option is to be turned off for this game)
     if (standinSaves.dir[0] && !patched) svcExitProcess();
     savesOpen();
+    if (trace_on && patched) {  // (the trace: the locks' waits patched too, and the module's own thread to beat)
+        Result rc = 0;
+        const u32 locks = installLocks(&rc);
+        logSay("the trace: waits on locks patched: "), logHex(locks);
+        if (locks == ~0u) logSay(" (the write said "), logHex(rc), logSay(")");
+        rc = 0;
+        const u32 priority = watchStart(&rc);
+        logSay("; the module's thread: "), logHex(priority);
+        if (!priority) logSay(" (not started: "), logHex(rc), logSay(")");
+        logSay("\n"), logFlush();
+    }
 #ifdef STANDIN_SDPROBE
     sdProbe();
 #endif
