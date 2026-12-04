@@ -369,7 +369,9 @@ void *nx2_plt_called(u32 i, u64 from) {
     // such calls by the hundred thousand for each picture, and one ran at a fraction of its speed where its films, which make few,
     // played as they should (seen on a console, 2026-11-25). A slot stays routed only while one of the folder's switches asks to
     // see every call.
-    if (plt_on && plt[i].slot && plt[i].target != (void *)unresolved && !nx2_tracein_count && !nx2_tracebt && !nx2_trace_on && !nx2_slow[0]
+    // With <folder>/noplt, svc.c allows SetMemoryPermission to make RELRO read-only, so lazy-bound slots
+    // (late_slot) must not write back to plt[i].slot (plt[i].target in our own BSS is already updated above).
+    if (plt_on && plt[i].slot && plt[i].target != (void *)unresolved && !nx2_noplt && !nx2_tracein_count && !nx2_tracebt && !nx2_trace_on && !nx2_slow[0]
 #ifdef __SWITCH2__
         && !nx2_net_on
 #endif
