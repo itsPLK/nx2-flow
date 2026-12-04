@@ -1,0 +1,58 @@
+# Builds the menu, the game loader and the service stand-in in ounce-devkit's image, and packs them as the card takes them
+# (switch/nx2-flow/nx2-flow.nro, switch/nx2-flow/nx2-game.nro, switch/nx2-flow/licenses.txt, nx2-flow/standin.nso).
+#   a tag v* pushed:   a release of that tag with the zip (a pre-release when the tag has a "-", e.g. v0.7.0-plk.1)
+#   run by hand:       the zip as the run's artifact only
+name: Build and release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The toolchain image (ounce-devkit)
+        run: |
+          git clone --depth 1 https://github.com/ouncebrew/ounce-devkit.git "$RUNNER_TEMP/ounce-devkit"
+          docker build -t ounce-devkit "$RUNNER_TEMP/ounce-devkit"
+
+      - name: The menu and the stand-in
+        run: tools/docker-build.sh
+
+      - name: The game loader
+        run: |
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/src" -w /src/loader ounce-devkit \
+            python3 tools/build_loader.py
+
+      - name: The zip
+        id: pack
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then version="${GITHUB_REF_NAME#v}"; else version="$(git describe --tags --always)"; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          root="$RUNNER_TEMP/card"
+          mkdir -p "$root/switch/nx2-flow" "$root/nx2-flow"
+          cp menu/out/nx2-flow.nro loader/out/nx2-game.nro "$root/switch/nx2-flow/"
+          cp standin/build/subsdk "$root/nx2-flow/standin.nso"
+          sed "s/@VERSION@/$version/" tools/release/licenses.txt > "$root/switch/nx2-flow/licenses.txt"
+          (cd "$root" && zip -r "$GITHUB_WORKSPACE/nx2-flow-$version.zip" switch nx2-flow)
+          unzip -l "nx2-flow-$version.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nx2-flow-${{ steps.pack.outputs.version }}
+          path: nx2-flow-${{ steps.pack.outputs.version }}.zip
+
+      - name: The release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: nx2-flow-${{ steps.pack.outputs.version }}.zip
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
