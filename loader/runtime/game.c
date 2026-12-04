@@ -336,18 +336,35 @@ static void *big_grown(void *old, u64 had, u64 want, int low) {
 static u64 big_end_wanted(u64 cache) {
     u64 end = 0;
     nx2_spin_lock(&pieces_lock);
-    if (npieces && nx2_big_size && !pieces[npieces - 1].used) {
-        const u64 want = pieces[npieces - 1].at + ((cache + 0xFFF) & ~0xFFFull);
-        if (want < pieces[npieces - 1].at + pieces[npieces - 1].size) end = want;
+    if (npieces && nx2_big_size) {
+        const u64 tail_at = pieces[npieces - 1].used ? pieces[npieces - 1].at + pieces[npieces - 1].size : pieces[npieces - 1].at;
+        const u64 cur_end = (u64)nx2_big_at + nx2_big_size;
+        const u64 want = tail_at + ((cache + 0xFFF) & ~0xFFFull);
+        if (want != cur_end) end = want;
     }
     __atomic_store_n(&pieces_lock, 0, __ATOMIC_RELEASE);
     return end;
 }
 void nx2_game_room_trimmed(u64 end) {
     nx2_spin_lock(&pieces_lock);
-    if (npieces && !pieces[npieces - 1].used && end > pieces[npieces - 1].at && end < pieces[npieces - 1].at + pieces[npieces - 1].size) {
+    const u64 cur_end = (u64)nx2_big_at + nx2_big_size;
+    if (npieces && !pieces[npieces - 1].used && end > pieces[npieces - 1].at && end < cur_end) {
         pieces[npieces - 1].size = end - pieces[npieces - 1].at;
         nx2_big_size = end - (u64)nx2_big_at;
+    } else if (nx2_big_size && end > cur_end) {
+        const u64 add = end - cur_end;
+        if (!npieces) {
+            nx2_big_size = end - (u64)nx2_big_at;
+        } else if (!pieces[npieces - 1].used) {
+            pieces[npieces - 1].size += add;
+            nx2_big_size = end - (u64)nx2_big_at;
+        } else if (npieces < PIECES) {
+            pieces[npieces].at = cur_end;
+            pieces[npieces].size = add;
+            pieces[npieces].used = 0;
+            npieces++;
+            nx2_big_size = end - (u64)nx2_big_at;
+        }
     }
     __atomic_store_n(&pieces_lock, 0, __ATOMIC_RELEASE);
 }
@@ -460,7 +477,9 @@ static int module_load(unsigned k, const char *name, u64 file, const char *patch
         nx2_big_free(block);
         return -1;
     }
-    const u64 dynamic = mod0 + (s64)(s32)r32(img + mod0 + 4), bss_end = mod0 + (s64)(s32)r32(img + mod0 + 12),
+    // bss_end in MOD0 is always >= mod0 (BSS follows .data); treat its 32-bit relative offset as unsigned
+    // so modules with >= 2 GiB of BSS (e.g. Super Mario Galaxy 2's 2.8 GiB main BSS) do not sign-extend.
+    const u64 dynamic = mod0 + (s64)(s32)r32(img + mod0 + 4), bss_end = mod0 + (u64)r32(img + mod0 + 12),
               module_object = mod0 + (s64)(s32)r32(img + mod0 + 24);
     u64 end = image_size + bss_size;
     if (bss_end > end) end = bss_end;
