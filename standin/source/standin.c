@@ -627,6 +627,17 @@ static u32 watchStart(Result* rc_out) {
 // tell whether a service is what stops a game, or the console.
 static char deny_names[16][9];
 static u32 deny_count;
+static char fake_names[16][9];
+static u32 fake_cmds[16], fake_count;
+static int faked(const char* name, u32 cmd) {
+    for (u32 k = 0; k < fake_count; k++) {
+        if (fake_cmds[k] != cmd) continue;
+        u32 c = 0;
+        while (c < 8 && fake_names[k][c] && fake_names[k][c] == name[c]) c++;
+        if (c == 8 || (!fake_names[k][c] && !name[c])) return 1;
+    }
+    return 0;
+}
 static int denied(const char* name) {
     for (u32 k = 0; k < deny_count; k++) {
         u32 same = 1;
@@ -682,8 +693,12 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
     }
     const int in_flight = trace_on ? flightOut(h, object, cmd) : -1;
     const int deny = asks && denied(name);
+    const int fake = !asks && q && fake_count && faked(traceName(h), cmd);
     u32 rc = 0;
-    if (deny) {  // (SM's refusal, as SM writes it: the service never asked)
+    if (fake) {
+        saveAnswerPlain(m, 0, 0);
+        logSay("  (answered \"done\" by the module, not sent: the file deny)\n"), logFlush();
+    } else if (deny) {  // (SM's refusal, as SM writes it: the service never asked)
         if (q) {
             saveAnswerPlain(m, 0x1015, 0);
         } else {
@@ -1790,19 +1805,31 @@ static void savesOpen(void) {
             svcCloseHandle(h);
             logSay(", the file deny: "), logHex(got), logSay(" bytes");
             if (R_FAILED(read)) logSay(" (its read said "), logHex(read), logSay(")");
-            for (u32 at = 0; at < got && deny_count < 16;) {
+            // (a line "name": the service kept from the game; "name command" (hex): that command answered "done" by the
+            // module, never sent)
+            for (u32 at = 0; at < got && deny_count < 16 && fake_count < 16;) {
                 while (at < got && (text[at] == '\n' || text[at] == '\r' || text[at] == ' ')) at++;
                 u32 n = 0;
-                char* d = deny_names[deny_count];
+                char d[9] = {0};
                 while (at < got && text[at] != '\n' && text[at] != '\r' && text[at] != ' ') {
                     if (n < 8) d[n] = text[at];
                     n++, at++;
                 }
-                if (n && n <= 8) {
+                u32 cmd = 0, digits = 0;
+                while (at < got && text[at] == ' ') at++;
+                for (; at < got && text[at] != '\n' && text[at] != '\r' && text[at] != ' '; at++, digits++) {
+                    const char c = text[at];
+                    cmd = cmd << 4 | (u32)(c >= 'a' ? c - 'a' + 10 : c >= 'A' ? c - 'A' + 10 : c - '0');
+                }
+                if (!n || n > 8) continue;
+                if (digits) {
+                    for (u32 k = 0; k < 9; k++) fake_names[fake_count][k] = d[k];
+                    fake_cmds[fake_count++] = cmd;
+                    logSay(", answered by the module: "), logSay(d), logSay(" command "), logHex(cmd);
+                } else {
+                    for (u32 k = 0; k < 9; k++) deny_names[deny_count][k] = d[k];
                     logSay(", kept from the game: "), logSay(d);
                     deny_count++;
-                } else {
-                    for (u32 k = 0; k < 9; k++) d[k] = 0;
                 }
             }
         }
