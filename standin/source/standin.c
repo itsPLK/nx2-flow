@@ -132,6 +132,7 @@ static void logHex(u64 v);
 static void logFlush(void);
 static void saveTake(void);
 static void saveGive(void);
+static u64 rd64(const u8* p);
 
 /// A request to the module's aoc:u (its first object, IAddOnContentManager),
 /// answered from the list: 1 when it is (out0 and out1, the words the answer
@@ -565,6 +566,8 @@ static void traceBeat(int watch) {
 static u8 watch_stack[0x4000] __attribute__((aligned(16)));
 static void watchMain(void* arg) {
     (void)arg;
+    svcSleepThread(1000000000ull);
+    logSay("| the module's thread runs\n"), logFlush();
     for (;;) {
         svcSleepThread(2100000000ull);
         traceBeat(1);
@@ -655,7 +658,17 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
     const u32 cmd = q ? rd32(q + 8) : type >= 16 ? type - 16 : ~0u;
     const u32 object = q && q - m >= 16 && (q[-16] == 1) ? rd32(q - 12) : 0;
     // (the trace: the request told and on the card before it is sent; the answer told after)
-    const int traced = traceCounts(h, object, asks ? 0x5E5E : cmd);
+    int traced = traceCounts(h, object, asks ? 0x5E5E : cmd);
+    // (fsp-srv's: each request told, repeats too, but the reads only near the end of the RomFS's first 4 GB, where a game's
+    // movie can be (a read that never comes back stops the game, and nothing else tells it); at most 3000)
+    static u32 fs_told;
+    if (!traced && trace_on && q && fs_told < 3000 && q + 32 <= m + 0x100) {
+        const char* n = traceName(h);
+        const int fs = n[0] == 'f' && n[1] == 's' && n[2] == 'p' && n[3] == '-';
+        const u64 w1 = rd64(q + 16), w2 = rd64(q + 24);
+        const int near = (w1 >= 0xE0000000ull && w1 < 0x100000000ull) || (w2 >= 0xE0000000ull && w2 < 0x100000000ull);
+        if (fs && (cmd != 0 || near)) traced = 1, fs_told++;
+    }
     if (traced) {
         const char* n = traceName(h);
         logSay("> "), logSay(n[0] ? n : "?"), logSay(" "), logHex(h);
@@ -664,6 +677,7 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
         logSay(" command "), logHex(cmd);
         if (asks) logSay(" asks for "), logSay(name);
         else if (q && q + 24 <= m + 0x100) logSay(" data "), logHex(rd32(q + 16)), logSay(" "), logHex(rd32(q + 20));
+        if (!asks && q && q + 32 <= m + 0x100 && traceName(h)[0] == 'f') logSay(" "), logHex(rd64(q + 24));
         logSay("\n"), logFlush();
     }
     const int in_flight = trace_on ? flightOut(h, object, cmd) : -1;
@@ -2059,7 +2073,7 @@ __attribute__((visibility("hidden"))) void standinInit(void) {
         rc = 0;
         if (nnOsSetUserExceptionHandler) {
             nnOsSetUserExceptionHandler(faultTold, fault_stack, sizeof fault_stack, fault_info);
-            logSay("the trace: faults told; ");
+            logSay("; faults told");
         }
         const u32 priority = watchStart(&rc);
         logSay("; the module's thread: "), logHex(priority);
