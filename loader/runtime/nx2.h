@@ -92,6 +92,7 @@ typedef struct {
     u64 image_size, text_size, ro_off, ro_size;
     const u32 *svcs;
     u32 nsvcs;
+    u64 prefix;  // bytes kept before image for the NRO header and SVC thunks (0 = page-rounded to fit nsvcs)
 } Nx2Image;
 #ifdef NX2_LOADER  // (filled in as the game's NUP file is read)
 extern Nx2Image nx2_images[];

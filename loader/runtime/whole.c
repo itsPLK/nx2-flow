@@ -30,7 +30,7 @@ void nx2_log_flush(void);
 extern char nx2_svc_entry[];
 
 int nx2_map_modules(void) {
-    const u64 page = 0x1000, shift = page;
+    const u64 page = 0x1000;
     const Handle session = smGetServiceOverride(smEncodeName("ldr:ro"));
     if (session == INVALID_HANDLE) {
         nx2_log("[load] the loader service's session (ldr:ro) wasn't handed to this program: the modules can't be mapped whole\n");
@@ -43,11 +43,12 @@ int nx2_map_modules(void) {
         Nx2Module *m = &nx2_modules[k];
         const Nx2Image *im = &nx2_images[k];
         if (!im->image) continue;  // (a module that was relinked: it is in the program's own code and data)
+        const u64 thunks_end = 0x80 + im->nsvcs * 24ull + 8;
+        const u64 shift = im->prefix ? im->prefix : ((thunks_end + page - 1) & ~(page - 1));
         const u64 rw_end = (im->image_size + page - 1) & ~(page - 1);  // (where the data ends and the bss begins, in the module)
         const u64 nro_size = shift + rw_end;
         const u64 bss_size = (m->end > rw_end ? m->end - rw_end : 0) + page;  // (and a page of zeros: the program's arguments' place)
-        const u64 thunks_end = 0x80 + im->nsvcs * 24ull + 8;
-        if (thunks_end > shift || (im->ro_off & (page - 1)) || (m->data_off & (page - 1))) {
+        if (thunks_end > shift || thunks_end >= 0x100000 || (im->ro_off & (page - 1)) || (m->data_off & (page - 1))) {
             nx2_log("[load] %s: not of a shape this maps (%u system calls, read-only data at %x, data at %x)\n", m->name, (u64)im->nsvcs, im->ro_off, m->data_off);
             return -1;
         }

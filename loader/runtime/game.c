@@ -513,9 +513,32 @@ static int module_load(unsigned k, const char *name, u64 file, const char *patch
         const u32 w = r32(img + a);
         if ((w & 0xFFE0001Fu) == 0xD4000001u) svcs[2 * count] = (u32)a, svcs[2 * count + 1] = w >> 5 & 0xFFFF, count++;
     }
+    u64 prefix = 0x1000;
+    const u64 need_prefix = (0x80 + count * 24ull + 8 + 0xFFFull) & ~0xFFFull;
+    if (need_prefix > prefix) {
+        const u64 aligned_img = (image_size + 0xFFFull) & ~0xFFFull;
+        u8 *tmp = nx2_big_alloc(aligned_img, 0);
+        if (!tmp) {
+            nx2_log("[game] %s: no memory to grow thunk prefix to %u KB (%u system calls)\n", name, need_prefix >> 10, (u64)count);
+            free(svcs), nx2_big_free(block);
+            return -1;
+        }
+        memcpy(tmp, img, image_size);
+        nx2_big_free(block);
+        block = nx2_big_alloc(need_prefix + aligned_img, 1);
+        if (!block) {
+            nx2_log("[game] %s: no memory for %u KB with %u system-call thunks\n", name, (need_prefix + aligned_img) >> 10, (u64)count);
+            free(svcs), nx2_big_free(tmp);
+            return -1;
+        }
+        img = block + need_prefix;
+        memcpy(img, tmp, image_size);
+        nx2_big_free(tmp);
+        prefix = need_prefix;
+    }
     strncpy(module_names[k], name, sizeof module_names[k] - 1);
     nx2_modules[k] = (Nx2Module){module_names[k], NULL, NULL, mem[2], (end + 0xFFF) & ~0xFFFull, mod0, dynamic, symtab, nsyms, strtab, strsz, module_object};
-    nx2_images[k] = (Nx2Image){img, image_size, size[0], mem[1], size[1], svcs, count};
+    nx2_images[k] = (Nx2Image){img, image_size, size[0], mem[1], size[1], svcs, count, prefix};
     nx2_log("[game] %s: %u KB (code %x, read-only data from %x, data from %x, ends at %x, build %s); %u system calls\n", name, image_size >> 10, size[0], mem[1], mem[2],
             nx2_modules[k].end, bid_hex[0] ? bid_hex : "none", (u64)count);
     return 0;

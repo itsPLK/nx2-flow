@@ -238,9 +238,9 @@ int nx2_merge_plan(const char *wish) {
         memcpy(merged.image + merged.text_at[i], im->image, m->data_off);
         memcpy(merged.image + merged.data_at[i], im->image + m->data_off, im->image_size - m->data_off);
         if (rewrite(k, merged.text_at[i], merged.data_at[i], thunks[i], counts[i])) return -1;
-        // (the module's own memory was taken with a page before it, for an image of its own: game.c's module_load)
-        nx2_big_free((u8 *)im->image - PAGE), free((void *)im->svcs);
-        im->image = NULL, im->svcs = NULL, im->nsvcs = 0;
+        // (the module's own memory was taken with a prefix before it, for an image of its own: game.c's module_load)
+        nx2_big_free((u8 *)im->image - (im->prefix ? im->prefix : PAGE)), free((void *)im->svcs);
+        im->image = NULL, im->svcs = NULL, im->nsvcs = 0, im->prefix = 0;
     }
     nx2_log("[game] %u modules: %u kept whole, %u made into one image of %u KB (%s); %u more can be loaded as the game runs\n", (u64)n, (u64)kept, (u64)merged.count,
             merged.size >> 10, n > 7 ? "the game has more than the loader service maps" : always ? "game.cfg says so" : "the game loads modules of its own as it runs",
