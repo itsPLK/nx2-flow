@@ -451,6 +451,71 @@ static void traceMine(u32 h, const char* what) {
     logSay("> "), logSay(what), logSay(" "), logHex(h), logSay("\n"), logFlush();
 }
 
+// The heartbeat (with the trace): every 2 seconds a line with the time, how many requests were sent, and each one still
+// unanswered after a second (of whatever kind: a repeat isn't told above). When the console stops, the last lines say
+// when, and what the game was waiting on.
+#define FLIGHT 64
+static struct {
+    u64 thread;  // (its message buffer's address: one a thread)
+    u32 h, object, cmd;
+    u64 since;   // (the tick it was sent; 0: answered)
+} flight[FLIGHT];
+static u64 trace_start, trace_beat, trace_requests;
+
+static u64 tick(void) {
+    u64 t;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+    return t;
+}
+#define TICKS 19200000ull  // (a second)
+
+static int flightOut(u32 h, u32 object, u32 cmd) {
+    const u64 me = (u64)(uintptr_t)tls();
+    const u64 now = tick();
+    saveTake();
+    int at = -1;
+    for (int k = 0; k < FLIGHT && at < 0; k++)
+        if (flight[k].thread == me) at = k;
+    for (int k = 0; k < FLIGHT && at < 0; k++)
+        if (!flight[k].since) at = k;
+    if (at >= 0) flight[at].thread = me, flight[at].h = h, flight[at].object = object, flight[at].cmd = cmd, flight[at].since = now;
+    trace_requests++;
+    saveGive();
+    return at;
+}
+static void flightBack(int at) {
+    if (at >= 0) __atomic_store_n(&flight[at].since, 0, __ATOMIC_RELEASE);
+}
+
+static void traceBeat(void) {
+    if (!trace_on) return;
+    const u64 now = tick();
+    saveTake();
+    const int due = now - trace_beat >= 2 * TICKS;
+    if (due) trace_beat = now;
+    saveGive();
+    if (!due) return;
+    struct { u32 h, object, cmd, ms; } late[8];
+    u32 n = 0;
+    saveTake();
+    const u64 sent = trace_requests;
+    for (int k = 0; k < FLIGHT && n < 8; k++) {
+        const u64 since = flight[k].since;
+        if (since && now - since >= TICKS)
+            late[n].h = flight[k].h, late[n].object = flight[k].object, late[n].cmd = flight[k].cmd,
+            late[n++].ms = (u32)((now - since) / (TICKS / 1000));
+    }
+    saveGive();
+    logSay("| "), logHex((now - trace_start) / TICKS), logSay("s, requests "), logHex(sent);
+    for (u32 k = 0; k < n; k++) {
+        const char* name = traceName(late[k].h);
+        logSay("; unanswered: "), logSay(name[0] ? name : "?"), logSay(" "), logHex(late[k].h);
+        if (late[k].object) logSay(" object "), logHex(late[k].object);
+        logSay(" command "), logHex(late[k].cmd), logSay(" for "), logHex(late[k].ms), logSay("ms");
+    }
+    logSay("\n"), logFlush();
+}
+
 /// A request sent to the kernel. When it asked SM for a service (in either
 /// form) and SM refused it, the answer is made over into a session of the
 /// module's, if the service is one to stand in for.
@@ -480,7 +545,12 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
         if (asks) logSay(" asks for "), logSay(name);
         logSay("\n"), logFlush();
     }
+    const int in_flight = trace_on ? flightOut(h, object, cmd) : -1;
     const u32 rc = user_buffer ? svcSendSyncRequestWithUserBuffer(m, size, h) : svcSendSyncRequest(h);
+    flightBack(in_flight);
+    if (trace_on) {  // (the beat writes with the message buffer kept: the answer stays)
+        traceBeat();
+    }
     if (rc) {
         if (traced) logSay("  < the kernel said "), logHex(rc), logSay("\n");
         return rc;
@@ -1298,6 +1368,7 @@ __attribute__((visibility("hidden"))) void standinSvc(u64* r, u32 n) {
             }
             logSay("\n");
         }
+        traceBeat();
         logFlush();  // (a wait: the message buffer holds nothing)
         if (!mine) {
             r[0] = svcWaitSynchronization(&index, (const Handle*)all, count, r[3]);
@@ -1482,6 +1553,7 @@ static void savesOpen(void) {
         if (h) {
             svcCloseHandle(h);
             trace_on = 1;
+            trace_start = trace_beat = tick();
             logSay(", the trace on (each request written here before it is sent)");
         }
     }
