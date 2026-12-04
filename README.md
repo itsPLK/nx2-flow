@@ -55,6 +55,10 @@ which now runs)
   the card still refuses gives way to the title's ASCII alone. The game card dump and the USB/PC games name their folders the
   same way.
 
+**NSP files**
+- An NSP holding the game with its update (some Switch 1 dump tools make them, with a ticket of each) is listed as the game,
+  "NSP with its update", and unpacked with the update over it. It was taken for an update and refused before.
+
 **The service stand-in, built here** (`standin/`)
 - Its source is in this repository (it came from the nx2 fork of kaiHEN, branch `nx2-20261201`, `standin/` at `b1f31b5`). It
   builds against the official libkaihen of ounce-devkit, so it needs no kaiHEN fork. Unchanged, that source gives the same file
