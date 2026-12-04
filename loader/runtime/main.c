@@ -13,6 +13,21 @@
 // LaunchParameterKind_PreselectedUser if am returns 0x480 (already consumed or donor title
 // started without StartupUserAccount). Always closes any temporary host acc:u0 session.
 static void nx2_preselected_capture(void) {
+#ifdef NX2_LOADER
+    if (nx2_game_startup_user_account == 0) {
+        // Games with StartupUserAccount=0 in control.nacp (e.g. EA SPORTS FC 26) expect
+        // PopLaunchParameter(PreselectedUser) to return 0x480 (NotAvailable) so TryOpenPreselectedUser
+        // returns false and the game's own ShowUserSelector + OpenUser flow runs cleanly without
+        // hitting 0xca7c (ResultUserAlreadyOpened). Drain any donor-title preselected user first.
+        if (R_SUCCEEDED(accountInitialize(AccountServiceType_Application))) {
+            AccountUid dummy = {0};
+            accountGetPreselectedUser(&dummy);
+            accountExit();
+        }
+        nx2_log("[applet] control.nacp has StartupUserAccount=0: preselected user synthesis disabled\n");
+        return;
+    }
+#endif
     AccountUid uid = {0};
     const char *how = NULL;
     const AccountUid *env_uid = envGetUserIdStorage();

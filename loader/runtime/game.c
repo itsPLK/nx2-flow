@@ -44,6 +44,7 @@ char nx2_game_update_label[16];
 u32 nx2_game_cfg_mb;  // game.cfg's "memory", when it is there: told as it is, past what there is too
 u32 nx2_game_mb = 8192, nx2_game_room_mb = 400, nx2_game_apart_mb, nx2_game_fixed_mb, nx2_game_auto_heaps, nx2_game_remote_mb, nx2_game_sysres_kb;
 s64 nx2_game_save_data_size, nx2_game_save_journal_size;
+int nx2_game_startup_user_account = -1;
 Nx2Module nx2_modules[MODULES];
 Nx2Image nx2_images[MODULES];
 unsigned nx2_module_count;
@@ -1455,6 +1456,23 @@ int nx2_nup_meta_save_sizes(const u8 *meta, u64 meta_size, int first_fact, s64 *
     return 0;
 }
 
+int nx2_nup_meta_startup_user_account(const u8 *meta, u64 meta_size, int first_fact, int *out_mode) {
+    if (first_fact < 0 || first_fact >= 0xFFFF) return 0;
+    const u16 nacp_kind = (u16)(first_fact + 1);
+    for (u64 at = 0; at + 8 <= meta_size;) {
+        const u16 kind = (u16)((u16)meta[at] | (u16)meta[at + 1] << 8);
+        const u32 size = r32(meta + at + 4);
+        if ((u64)size > meta_size - (at + 8)) break;
+        if (kind == nacp_kind && size > 0x3025) {
+            // libounce NacpStruct: startup_user_account at 0x3025 (0=None, 1=Required, 2=RequiredWithNetworkServiceAccountAvailable).
+            if (out_mode) *out_mode = (int)meta[at + 8 + 0x3025];
+            return 1;
+        }
+        at += 8 + (u64)size;
+    }
+    return 0;
+}
+
 // 0: the game of this NUP file is ready to be started: its modules unpacked, its files' image made, its folder there.
 int nx2_game_open(const char *path) {
     if (nup_open(path)) return -1;
@@ -1612,8 +1630,9 @@ int nx2_game_open(const char *path) {
         if (v >> 16) snprintf(nx2_game_update_label, sizeof nx2_game_update_label, "update %u", v >> 16);
         else nx2_game_update_label[0] = 0;
     }
-    {  // user account save data size from the newest package's control.nacp TLV (default for nn::fs::GetSaveDataSize before ExtendSaveData)
+    {  // user account save data size & StartupUserAccount from the newest package's control.nacp TLV
         nx2_game_save_data_size = 0, nx2_game_save_journal_size = 0;
+        nx2_game_startup_user_account = -1;
         int first_fact = -1, checked_newest = 0;
         for (u32 k = count; k-- > 0 && first_fact < 0;) {
             const Package p = nup_package(layers[k]);
@@ -1625,27 +1644,31 @@ int nx2_game_open(const char *path) {
                 if (first_fact >= 0 && k == count - 1) {
                     checked_newest = 1;
                     nx2_nup_meta_save_sizes(block, p.meta_size, first_fact, &nx2_game_save_data_size, &nx2_game_save_journal_size);
+                    nx2_nup_meta_startup_user_account(block, p.meta_size, first_fact, &nx2_game_startup_user_account);
                 }
             }
             nx2_big_free(block);
         }
         if (first_fact < 0) first_fact = 0;
-        if (!nx2_game_save_data_size && !nx2_game_save_journal_size) {
+        if ((!nx2_game_save_data_size && !nx2_game_save_journal_size) || nx2_game_startup_user_account < 0) {
             const u32 start = checked_newest ? count - 1 : count;
             for (u32 k = start; k-- > 0;) {
                 const Package p = nup_package(layers[k]);
                 if (!p.meta_size || p.meta_size > (8u << 20) || p.meta_at > nup.size || p.meta_size > nup.size - p.meta_at) continue;
                 u8 *block = nx2_big_alloc(p.meta_size, 0);
                 if (!block) continue;
-                int found = 0;
-                if (!nup_read(p.meta_at, block, p.meta_size))
-                    found = nx2_nup_meta_save_sizes(block, p.meta_size, first_fact, &nx2_game_save_data_size, &nx2_game_save_journal_size);
+                if (!nup_read(p.meta_at, block, p.meta_size)) {
+                    if (!nx2_game_save_data_size && !nx2_game_save_journal_size)
+                        nx2_nup_meta_save_sizes(block, p.meta_size, first_fact, &nx2_game_save_data_size, &nx2_game_save_journal_size);
+                    if (nx2_game_startup_user_account < 0)
+                        nx2_nup_meta_startup_user_account(block, p.meta_size, first_fact, &nx2_game_startup_user_account);
+                }
                 nx2_big_free(block);
-                if (found) break;
+                if ((nx2_game_save_data_size > 0 || nx2_game_save_journal_size > 0) && nx2_game_startup_user_account >= 0) break;
             }
         }
-        if (nx2_game_save_data_size > 0 || nx2_game_save_journal_size > 0)
-            nx2_log("[game] control.nacp: save data %u KB, journal %u KB\n", (u64)nx2_game_save_data_size >> 10, (u64)nx2_game_save_journal_size >> 10);
+        if (nx2_game_save_data_size > 0 || nx2_game_save_journal_size > 0 || nx2_game_startup_user_account >= 0)
+            nx2_log("[game] control.nacp: save data %u KB, journal %u KB, startup_user_account %d\n", (u64)nx2_game_save_data_size >> 10, (u64)nx2_game_save_journal_size >> 10, (s64)nx2_game_startup_user_account);
     }
 
     // the files: each package's over the ones before, then the user's own folder
