@@ -601,18 +601,18 @@ int nx2_rom_ipc(u8 *m) {
 }
 
 // A message to the add-on content service (aoc:u): 1 if it was answered here. The system would count the add-ons of the program this
-// was started over; the game is told of the ones on the card instead. Asked only when there are some: without any, the service's
-// own answers stand. (Its other commands, the event of a change among them, are the service's still.)
+// was started over; the game is told of the ones on the card (or in the NUP) instead, including 0 when it has none, so a host title's
+// own DLCs never leak into a game without add-on content. (Its other commands, the event of a change among them, are the service's still.)
 int nx2_aoc_ipc(u8 *m) {
     const u32 type = rd32(m) & 0xFFFF;
-    if (image_count < 2 || (type != 4 && type != 6)) return 0;
+    if ((!images[0].ok && image_count < 2) || (type != 4 && type != 6)) return 0;
     u64 buf, buf_size;
     const u8 *d = data_of(m, &buf, &buf_size);
     if (d + 32 > m + 0x100) return 0;
     const int domain = rd32(d) != 0x49434653 && rd32(d + 16) == 0x49434653;
     const u8 *q = domain ? d + 16 : d;  // "SFCI", the command, then its data
     if (rd32(q) != 0x49434653 || (domain && d[0] != 1)) return 0;
-    const u32 cmd = rd32(q + 8), count = image_count - 1;
+    const u32 cmd = rd32(q + 8), count = image_count > 1 ? image_count - 1 : 0;
     u8 raw[8] = {0};
     u32 raw_size = 0;
     if (cmd == 2) {  // CountAddOnContent
@@ -622,7 +622,7 @@ int nx2_aoc_ipc(u8 *m) {
         u32 n = 0;
         for (u32 k = from; k < count && n < want && (n + 1) * 4 <= buf_size; k++, n++) wr32((u8 *)buf + n * 4, images[1 + k].index);
         wr32(raw, n), raw_size = 4;
-    } else if (cmd != 6 && cmd != 7 && cmd != 11 && cmd != 12 && cmd != 50) {
+    } else if (cmd != 50 && (count == 0 || (cmd != 6 && cmd != 7 && cmd != 11 && cmd != 12))) {
         // (6, 7: PrepareAddOnContent, done. 11, 12: NotifyMountAddOnContent and NotifyUnmountAddOnContent, which the SDK sends as
         // the game mounts the add-on content given from the card, and 50: CheckAddOnContentMountStatus, which it asks before it
         // opens a user. The console's own service knows nothing of content mounted in the name of the title this was started
