@@ -490,8 +490,10 @@ Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& par
             game.mtime = st.st_mtime;
         }
     }
-    // the PFS0's names: "<rights id>.tik", whose first 16 digits are the title's
+    // the PFS0's names: "<rights id>.tik", whose first 16 digits are the title's. Some dumps hold the game with its update
+    // in one NSP (a ticket of each, the update's id the game's + 0x800): the game's id is the NSP's then, its update with it
     const std::vector<unsigned char> head = ReadSmall(OnCard(card_path), 0x10000);
+    std::uint64_t game_id = 0, update_id = 0, other_id = 0;
     if (head.size() >= 0x104 && std::memcmp(head.data() + 0x100, "HEAD", 4) == 0) {
         // a game card's dump (XCI): which game (or games) it holds is read when it is unpacked, with the keys
         game.card_dump = true;
@@ -503,9 +505,17 @@ Game ReadNspGame(const std::string& card_path, const std::vector<Nup::Part>& par
             for (std::size_t at = names; at < names + strsize;) {
                 const std::string name{reinterpret_cast<const char*>(head.data() + at)};
                 if (name.size() == 36 && EndsWith(name, ".tik")) {
-                    game.title_id = std::strtoull(name.substr(0, 16).c_str(), nullptr, 16);
+                    const std::uint64_t id = std::strtoull(name.substr(0, 16).c_str(), nullptr, 16);
+                    std::uint64_t& slot = (id & 0xFFF) == 0 ? game_id : (id & 0xFFF) == 0x800 ? update_id : other_id;
+                    if (!slot) {
+                        slot = id;
+                    }
                 }
                 at += name.size() + 1;
+            }
+            game.title_id = game_id ? game_id : update_id ? update_id : other_id;
+            if (game_id && update_id == (game_id | 0x800)) {
+                game.note = "NSP with its update: unpacked for LayeredFS";
             }
         } else {
             game.error = "it isn't an NSP file this reads";
