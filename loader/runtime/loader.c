@@ -852,7 +852,11 @@ static u64 lookup(const char *name) {
 
 // rtld's __rtld_start_app
 void nx2_start(u32 main_thread) {
-    nx2_log_wait(1);
+    // Only stall callers on synchronous SD card fsync() when diagnostic logging is explicitly requested.
+    // Unconditional synchronous log flushing blocks the main thread for up to 500 ms per log line whenever
+    // a background thread is performing a large microSD ROM read, inverting startup timing (e.g.
+    // Cyberpunk 2077 shader cache worker racing ahead of main-thread NVN initialization).
+    if (nx2_debug || nx2_ipclog || nx2_trace_on || nx2_tracein_count) nx2_log_wait(1);
     // what a module asks rtld for by name at run time (nn::ro::LookupSymbol, lazy binding)
     u64 (**look)(const char *) = nx2_symbol("_ZN2nn2ro6detail34g_pLookupGlobalAutoFunctionPointerE");
     if (look) *look = lookup;
