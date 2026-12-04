@@ -18,6 +18,63 @@ that runs a Switch 2 game straight from its NUP file, is still there. Nothing is
 **Work in progress.** It has been tried with few games and one setup (kaiHEN 20261117.1). Starting games through LayeredFS is new
 in 0.3.0 and has been tried very little yet.
 
+## This fork (itsPLK/nx2-flow)
+
+This is a fork of [Olmectron/nx2-flow](https://github.com/Olmectron/nx2-flow), kept up to date with it. Its releases are built by
+GitHub Actions (`.github/workflows/release.yml`) from this repository alone, the service stand-in included. What it changes:
+
+**Switch 2 Editions of Switch 1 games** (tried: Kirby and the Forgotten Land – Nintendo Switch 2 Edition + Star-Crossed World,
+which now runs)
+- *Told apart:* a Switch 1 title with a Switch 2 Edition is taken as an enhanced edition by its control data (the console keeps a
+  Switch 2 form of it, `GetApplicationControlData2`), so its game goes in the `04…` folder kaiHEN reads, and it is no longer
+  offered as a donor to Switch 1 games, which its process doesn't run.
+- *Unpacked whole:* in such a NUP the game package holds the Switch 2 program (`04<id>001`), and an upgrade pack, the added
+  content `01<id+0x1000>001`, holds Switch 2 files. The upgrade pack's files are now laid over the game package's. That's
+  needed both ways round: in Kirby the package has only the Switch 1 files and the pack is the whole Switch 2 RomFS; in Super
+  Mario Bros. Wonder the package is whole and the pack a part of it.
+- *Play statistics:* the game asks AM how long its user played its Switch 1 title (`IApplicationFunctions` 110/111). In another
+  title's place that is refused (2128-0500) and the game ends; the stand-in answers "never played" instead.
+
+**NUP unpacking**
+- A table of contents with a folder's child count written as 0 (Kirby's romfs folder: 9386 files left out) is put right.
+- An unpacking that finds no game files stops with an error, instead of writing an empty folder and deleting the NUP.
+- Every other added content is unpacked into `aoc/<id>.bin` (one RomFS image each, for the stand-in to serve; on a FAT32 card
+  one of 4 GB or more is left out, and the log says so).
+- A log of each unpacking: `/nx2-flow/unpack-log.txt`.
+- Folder names: characters the console's card refuses in a folder name (`–`, `—`, `’`, `ß`) are written as ASCII, and a name
+  the card still refuses gives way to the title's ASCII alone. The game card dump and the USB/PC games name their folders the
+  same way.
+
+**The service stand-in, built here** (`standin/`)
+- Its source is in this repository (it came from the nx2 fork of kaiHEN, branch `nx2-20261201`, `standin/` at `b1f31b5`). It
+  builds against the official libkaihen of ounce-devkit, so it needs no kaiHEN fork. Unchanged, that source gives the same file
+  as the upstream release. The release zip's `standin.nso` is built from it, not taken from `menu/standin.nso` (upstream's
+  build, kept as it is).
+- *Device saves* (a game's save of the console, not of a user) are served from the card too (`<saves>/device`). Without it, a
+  title without that permission had the game closed as it started (2002-6400; tried with Nintendo Switch Sports Resort, which
+  now runs and saves).
+- *Added content* from the card: `aoc:u` is the stand-in's own, and a game opening one of its images (`fsp-srv` 202) reads
+  `aoc/<id>.bin` (not tried on a console yet).
+- *A log* of each start: `/nx2-flow/<title id>/standin-log.txt` (the services the game asked for and what was said, the
+  stand-in's answers, every request the system refused).
+
+**After a game ends**
+- The console's error reports written while a game ran through LayeredFS are collected at the menu's next start:
+  `/nx2-flow/<title id>/crash.txt` (each report in words, with the fields that identify the console, its network or its user
+  left out: the one to share) and `reports/NN.bin` (as the system wrote them: keep those to yourself). `layered-log.txt` says how
+  many there were.
+
+**Other**
+- When the menu runs over the donor title itself, it no longer restarts that title in place (that call never returned and the
+  menu stayed on "Putting the game in place"): the game is set up, and the menu says to close the title and start it from HOME.
+- `tools/docker-build.sh` builds the menu and the stand-in in Docker, with no devkitPro on the computer (`send` puts them on the
+  console by FTP).
+
+**Known problems**
+- Super Mario Bros. Wonder – Nintendo Switch 2 Edition starts, but freezes on the "Playing while Online" screen, as its video
+  starts with sound: the whole process stops, no error report is written, and closing it hangs the console. Not solved.
+- Added content served by the stand-in hasn't been tried on a console.
+
 ## New in 0.7 (a pre-release): games from a USB drive or a PC
 
 > [!CAUTION]
@@ -103,7 +160,7 @@ install) that prepares the menu's card and sends it what it needs, with the card
 |---|---|---|---|
 | `menu/` | `nx2-flow.nro` (Switch 2) | The shelf: lists the games of a folder (NUP and NSP files, game card dumps, game folders) with their covers or icons, starts them through LayeredFS (unpacking a file once for it), each game's options (how it starts, the title it runs in place of, mod set, slot of saved data, advanced settings), receives files from a computer. | GPL-2.0-or-later |
 | `loader/` | `nx2-game.nro` (Switch 2) | The game loader: runs one NUP file. Started by the menu. | MIT (Zstandard's decoder in `third_party/`: BSD) |
-| `menu/standin.nso` | `standin.nso` (a module put in a game's code) | The service stand-in: answers a service the title doesn't allow with nothing, so that the game isn't closed for it. Built from the kaiHEN fork's [`standin/`](https://github.com/Olmectron/kaihen/tree/nx2-20261201/standin). | GPL-2.0-only |
+| `standin/` | `standin.nso` (a module put in a game's code) | The service stand-in: answers a service the title doesn't allow with nothing, so that the game isn't closed for it. Built from [`standin/`](standin/) here (in this fork; it came from the kaiHEN fork's [`standin/`](https://github.com/Olmectron/kaihen/tree/nx2-20261201/standin)). | GPL-2.0-only |
 
 The menu is built from the interface of [toronja](https://github.com/Olmectron/toronja), hence its license.
 The loader is the runtime of [nx2-relink](https://github.com/Olmectron/nx2-relink) with no game built into it.
@@ -210,7 +267,7 @@ knows the game as that title, so:
   resource size and main thread stack where they are larger, which 20261201 serves since its signed part and permissions are the
   title's (the game's own `main.npdm` is set aside meanwhile). A 32-bit game gets the title's with its own flags (32-bit, its
   address space), so it may run in place of a 64-bit title too, after the 32-bit ones (not yet tried on a console). *Service stand-in* (game.cfg `standin=off` turns it off): the
-  module `/nx2-flow/standin.nso` (the kaiHEN fork's `standin`, `menu/standin.nso` here) goes into a free `subsdk` slot, so that
+  module `/nx2-flow/standin.nso` (built from `standin/` here) goes into a free `subsdk` slot, so that
   a service the title doesn't allow is answered with nothing instead of closing the game; graphics, input, files and sound are
   never stood in for.
 - *Nothing moved* (the nx2 fork of kaiHEN 20261201 only): its HEN reads `nx2.ini` in the title's place, which names where the
