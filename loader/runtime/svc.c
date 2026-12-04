@@ -1276,6 +1276,51 @@ int nx2_svc(u64 *r, u32 n) {
         r[1] = (u64)heap_base;
         return 1;
     }
+#ifdef __SWITCH2__
+    case 0x06: {  // QueryMemory(out MemoryInfo in x0, out PageInfo in w1, address in x2)
+        // Hide the host's own homebrew code segments (nx2-game.nro mapped by hbl as ModuleCodeStatic,
+        // and hbl itself mapped as CodeStatic) from SDK module scanners (nn::diag::GetAllModuleInfo /
+        // nn::ro::detail::FindModuleHeader). Under --whole, every game module is mapped via ldr:ro
+        // outside the host image; homebrew NROs begin with `b +0x80` (0x14000020) and "HOMEBREW" at +8,
+        // which Switch 2 SDK 20 treats as a ModuleVersion offset and data-aborts dereferencing
+        // `base + 0x454D4F48`.
+        if (!nx2_whole) return 0;
+        extern char _start[];
+        const u64 host_base = (u64)_start;
+        static u64 host_code_end;
+        u64 end = __atomic_load_n(&host_code_end, __ATOMIC_ACQUIRE);
+        if (!end) {
+            u64 at = host_base;
+            for (int k = 0; k < 8; k++) {
+                MemoryInfo hi;
+                u32 hpi = 0;
+                if (R_FAILED(svcQueryMemory(&hi, &hpi, at)) || hi.addr + hi.size <= at) break;
+                const u32 ht = hi.type & 0xFFu;
+                if (ht != MemType_CodeStatic && ht != MemType_ModuleCodeStatic) break;
+                at = hi.addr + hi.size;
+            }
+            end = at;
+            __atomic_store_n(&host_code_end, end, __ATOMIC_RELEASE);
+        }
+        MemoryInfo mi;
+        u32 pi = 0;
+        const u32 rc = svcQueryMemory(&mi, &pi, r[2]);
+        if (R_SUCCEEDED(rc)) {
+            const u32 type = mi.type & 0xFFu;
+            if (type == MemType_CodeStatic ||
+                (type == MemType_ModuleCodeStatic && mi.addr >= host_base && mi.addr < end)) {
+                static u32 hid;
+                if (__atomic_fetch_add(&hid, 1, __ATOMIC_RELAXED) < 4)
+                    nx2_log("[svc] QueryMemory: hid host segment %x..%x (type %u -> normal)\n", mi.addr, mi.addr + mi.size, (u64)type);
+                mi.type = (mi.type & ~0xFFu) | MemType_Normal;
+            }
+            if (r[0]) *(MemoryInfo *)r[0] = mi;
+        }
+        r[0] = rc;
+        r[1] = pi;
+        return 1;
+    }
+#endif
     case 0x07:  // ExitProcess
         nx2_log("[svc] the game exits\n");
         for (u32 k = 0; k < 0xC0; k++)
