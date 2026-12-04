@@ -26,8 +26,8 @@ GitHub Actions (`.github/workflows/release.yml`) from this repository alone, the
 > [!IMPORTANT]
 > **Use the official kaiHEN only, not a fork of it.** This fork is made and tried with the official release
 > **kaiHEN 20261201.1** (its `kaihen/system.json`: libounce 20261127-1, ouncevk 20261123.1-1), and the stand-in is built against
-> that release's libkaihen (20261201.1). Starting games through LayeredFS, saves on the card and the service stand-in all work with it, and everything listed
-> below was tried that way. The parts of this README that ask for the nx2 fork's kaiHEN files (its modified HEN) come from
+> that release's libkaihen (20261201.1). Starting games through LayeredFS, saves on the card and the service stand-in all work
+> with it, and what is said below to have been tried was tried that way. The parts of this README that ask for the nx2 fork's kaiHEN files (its modified HEN) come from
 > upstream; what only those files do (games from a USB drive or a PC, *Nothing moved*, *Whole RomFS*) isn't there with the
 > official kaiHEN.
 
