@@ -24,8 +24,9 @@ This is a fork of [Olmectron/nx2-flow](https://github.com/Olmectron/nx2-flow), k
 GitHub Actions (`.github/workflows/release.yml`) from this repository alone, the service stand-in included.
 
 > [!IMPORTANT]
-> **Use the official kaiHEN only (20261201 or later), not a fork of it.** This fork is made and tried with the official
-> release: starting games through LayeredFS, saves on the card and the service stand-in all work with it, and everything listed
+> **Use the official kaiHEN only, not a fork of it.** This fork is made and tried with the official release
+> **kaiHEN 20261201.1** (its `kaihen/system.json`: libounce 20261127-1, ouncevk 20261123.1-1), and the stand-in is built against
+> that release's libkaihen (20261201.1). Starting games through LayeredFS, saves on the card and the service stand-in all work with it, and everything listed
 > below was tried that way. The parts of this README that ask for the nx2 fork's kaiHEN files (its modified HEN) come from
 > upstream; what only those files do (games from a USB drive or a PC, *Nothing moved*, *Whole RomFS*) isn't there with the
 > official kaiHEN.
@@ -195,7 +196,7 @@ Open the homebrew menu over a game (hold R while starting it), start **nx2-flow*
 ## Through LayeredFS: the new way to start a game
 
 > [!IMPORTANT]
-> **In this fork: use the official kaiHEN 20261201 or later, not a fork of it** (see [This fork](#this-fork-itsplknx2-flow)).
+> **In this fork: use the official kaiHEN (tried with 20261201.1), not a fork of it** (see [This fork](#this-fork-itsplknx2-flow)).
 > Upstream's note follows.
 >
 > Needs **kaiHEN 20261201 or later with the modified HEN** attached to each release (a fork of kaiHEN's HEN: one file,
