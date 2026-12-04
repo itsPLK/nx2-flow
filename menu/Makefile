@@ -14,8 +14,14 @@
 #   make font            source/font_baked.h again (tools/bake_font.py)
 #   make clean
 
+# The PC programs and their tests build with the PC's compiler; only the console program needs devkitPro.
+HOST_GOALS := clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest font
 ifeq ($(strip $(DEVKITPRO)),)
+ifneq ($(filter-out $(HOST_GOALS),$(or $(MAKECMDGOALS),all)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
+endif
+else
+include $(DEVKITPRO)/libounce/switch2_rules
 endif
 
 TARGET   := nx2-flow
@@ -26,7 +32,6 @@ SOURCES  := app covers diagnostics images library nup transfer nup_health extrac
 PARTS    := ../loader/runtime
 HEADERS  := $(wildcard source/*.h) $(PARTS)/nupparts.h $(PARTS)/nup_title.h $(PARTS)/lz4b.h $(PARTS)/nup_toc.h
 
-include $(DEVKITPRO)/libounce/switch2_rules
 ARCH     := $(SWITCH2_CPU) -mtp=soft -fPIE
 DEFINES  := -D__SWITCH__ -D__SWITCH2__
 LIBDIRS  := $(PORTLIBS) $(LIBNX) $(DEVKITPRO)/portlibs/switch

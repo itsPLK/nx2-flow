@@ -1,0 +1,82 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-tests:
+    name: Host tests (gcc/g++)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ make python3 python3-pip python-is-python3
+          python3 -m pip install --break-system-packages pillow
+
+      - name: Build and run the parts and receiver tests
+        working-directory: menu
+        run: sh tools/test_parts.sh
+
+      - name: Build and run the split test
+        working-directory: menu
+        run: make splittest
+
+      - name: Build the other host tests
+        working-directory: menu
+        run: make nacptest copytest diagtest healthtest lz4btest
+
+      - name: Run the other host tests
+        working-directory: menu
+        run: |
+          ./out/preview/nacp_test
+          ./out/preview/copy_test
+          ./out/preview/diagnostics_test
+          ./out/preview/health_test
+          ./out/preview/lz4b_test
+
+  host-tests-sanitized:
+    name: Host tests (address + undefined sanitizers)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HOSTCXX: g++ -fsanitize=address,undefined
+      HOSTCC: gcc -fsanitize=address,undefined
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ make python3 python3-pip python-is-python3
+          python3 -m pip install --break-system-packages pillow
+
+      - name: Build and run the parts and receiver tests
+        working-directory: menu
+        env:
+          # The receiver keeps its block pool in a global until the next Start, so the last pool
+          # is still allocated when the process exits and LeakSanitizer reports it. Address and
+          # undefined-behaviour checks stay on; only the leak check is off for this step.
+          ASAN_OPTIONS: detect_leaks=0
+        run: sh tools/test_parts.sh
+
+      - name: Build and run the split test
+        working-directory: menu
+        run: make splittest
+
+      - name: Build the other host tests
+        working-directory: menu
+        run: make nacptest copytest diagtest healthtest lz4btest
+
+      - name: Run the other host tests
+        working-directory: menu
+        run: |
+          ./out/preview/nacp_test
+          ./out/preview/copy_test
+          ./out/preview/diagnostics_test
+          ./out/preview/health_test
+          ./out/preview/lz4b_test
