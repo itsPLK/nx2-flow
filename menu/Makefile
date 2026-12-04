@@ -86,7 +86,7 @@ $(OUT)/zstd/%.o: $(ZSTD)/%.c
 HOSTCXX  ?= g++
 PYTHON   ?= python
 
-.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest font
+.PHONY: all clean preview nettest partstest splittest nacptest copytest diagtest healthtest lz4btest nuptoctest font initest
 all: $(OUT)/$(TARGET).nro
 
 # The test of the table of contents is built with the address and undefined-behaviour sanitizers, as the C side of the loader
@@ -177,6 +177,12 @@ lz4btest:
 nuptoctest:
 	mkdir -p $(OUT)/preview
 	$(HOSTCC) -std=c11 -O2 -Wall -Wextra $(SANITIZE) -I$(PARTS) preview/nup_toc_test.c -o $(OUT)/preview/nup_toc_test$(EXE)
+
+# Host unit tests for kaiHEN's config (kaihen.ini [layeredfs] enabled + the layeredfs/disabled marker fall-back).
+initest:
+	mkdir -p $(OUT)/preview
+	$(HOSTCXX) -std=gnu++20 -O2 -Wall -Wextra -Isource preview/kaihen_ini_test.cpp -o $(OUT)/preview/kaihen_ini_test$(EXE)
+	$(OUT)/preview/kaihen_ini_test$(EXE)
 
 font:
 	$(PYTHON) tools/bake_font.py

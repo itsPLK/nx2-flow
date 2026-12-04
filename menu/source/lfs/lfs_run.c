@@ -10,6 +10,7 @@
 //      game's own saves from the card put in their place;
 //   5. the system is asked to start the donor: kaiHEN serves the game's code and files in its place.
 // What it did is in <nx2-flow's folder of the game>/layered-log.txt; what putting back did, in sdmc:/nx2-flow/layered-restore.txt.
+#include "kaihen_ini.h"
 #include "lfs_core.h"
 #include "lfs_donor.h"
 #include "lfs_run.h"
@@ -86,13 +87,22 @@ void lfs_support(LfsSupport *o) {
         snprintf(o->why, sizeof o->why, "kaiHEN didn't say how its LayeredFS is (%x): games start with the game loader.", rc);
         return;
     }
+    KaihenIni cfg;
+    kaihen_ini_read(&cfg);
     o->phase = (int)lfs.phase;
     if (o->phase == PHASE_READY) {
         o->usable = 1;
     } else if (o->phase == PHASE_DISABLED) {
-        snprintf(o->why, sizeof o->why, lfs.detail == 1 ? "kaiHEN's LayeredFS is turned off (sdmc:/kaihen/layeredfs/disabled is there): games "
-                 "start with the game loader." : "kaiHEN turned its LayeredFS off for now (reason %llu): games start with the game loader. "
-                 "Restarting kaiHEN may bring it back.", (unsigned long long)lfs.detail);
+        if (cfg.present && cfg.from_ini && !cfg.enabled) {
+            snprintf(o->why, sizeof o->why, "kaiHEN's LayeredFS is turned off by its [layeredfs] setting in sdmc:/kaihen/config/kaihen.ini: "
+                    "games start with the game loader.");
+        } else if (cfg.present && !cfg.from_ini) {
+            snprintf(o->why, sizeof o->why, "kaiHEN's LayeredFS is turned off (sdmc:/kaihen/layeredfs/disabled is there): games "
+                    "start with the game loader.");
+        } else {
+            snprintf(o->why, sizeof o->why, "kaiHEN turned its LayeredFS off for now (reason %llu): games start with the game loader. "
+                    "Restarting kaiHEN may bring it back.", (unsigned long long)lfs.detail);
+        }
     } else if (o->phase == PHASE_FAILED || o->phase == PHASE_UNSAFE) {
         snprintf(o->why, sizeof o->why, "kaiHEN's LayeredFS couldn't be set up on this console (%s, %x): games start with the game loader. "
                  "sdmc:/kaihen/layeredfs/status.txt says more.", o->phase == PHASE_UNSAFE ? "unsafe" : "failed", lfs.result);
@@ -907,7 +917,11 @@ static int move_in(u64 folder_id, u64 donor, FlowState *s) {
         snprintf(move_why, sizeof move_why, "its code or files aren't in its folder, %s (exefs/main or exefs.nsp; romfs.bin or romfs/)", G->home);
         return -1;
     }
-    if (exists("sdmc:/kaihen/layeredfs/disabled")) say("NOTE: sdmc:/kaihen/layeredfs/disabled is there: kaiHEN won't serve the game\n");
+    {
+        KaihenIni cfg;
+        kaihen_ini_read(&cfg);
+        if (!cfg.enabled) say("NOTE: %s: kaiHEN won't serve this game through LayeredFS\n", cfg.note);
+    }
     mkdir("sdmc:/kaihen", 0777);
     mkdir(CONTENTS, 0777);
     memset(s, 0, sizeof *s);
