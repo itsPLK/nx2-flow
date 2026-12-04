@@ -1,8 +1,10 @@
 # nx2-flow
 
 > [!WARNING]
-> **Experimental. Use it at your own risk.** No warranty: the authors take no responsibility for any damage or loss (console,
-> card, saved data, account).
+> **Experimental, in a very early phase of development: not recommended for daily use yet.** A game started through nx2-flow can
+> freeze the console, and the only way out is a hard reset. After each one, kaiHEN has to be started again through the FS
+> exploit, which is itself risky for the console. Use it at your own risk. No warranty: the authors take no responsibility for
+> any damage or loss (console, card, saved data, account).
 
 > [!IMPORTANT]
 > **Use dumps of games you own, made by you.** No game, key or console file is part of this project, and none will be provided.
