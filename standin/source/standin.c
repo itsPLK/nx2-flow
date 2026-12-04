@@ -560,6 +560,7 @@ static u32 sendReal(u8* m, u64 size, u32 h, int user_buffer) {
         if (type == 5 || type == 7) logSay(" control");
         logSay(" command "), logHex(cmd);
         if (asks) logSay(" asks for "), logSay(name);
+        else if (q && q + 24 <= m + 0x100) logSay(" data "), logHex(rd32(q + 16)), logSay(" "), logHex(rd32(q + 20));
         logSay("\n"), logFlush();
     }
     const int in_flight = trace_on ? flightOut(h, object, cmd) : -1;
@@ -1595,10 +1596,13 @@ static void savesOpen(void) {
             Service file;
             serviceCreate(&file, h);
             const struct { u32 option, pad; s64 offset; u64 size; } in = {0, 0, 0, sizeof text - 1};
-            if (R_FAILED(serviceDispatchInOut(&file, 0, in, got, .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out},
-                                              .buffers = {{text, sizeof text - 1}})))
-                got = 0;
+            const Result read = serviceDispatchInOut(&file, 0, in, got,
+                                                     .buffer_attrs = {SfBufferAttr_HipcMapAlias | SfBufferAttr_Out | SfBufferAttr_HipcMapTransferAllowsNonSecure},
+                                                     .buffers = {{text, sizeof text - 1}});
+            if (R_FAILED(read)) got = 0;
             svcCloseHandle(h);
+            logSay(", the file deny: "), logHex(got), logSay(" bytes");
+            if (R_FAILED(read)) logSay(" (its read said "), logHex(read), logSay(")");
             for (u32 at = 0; at < got && deny_count < 16;) {
                 while (at < got && (text[at] == '\n' || text[at] == '\r' || text[at] == ' ')) at++;
                 u32 n = 0;
