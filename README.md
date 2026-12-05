@@ -114,6 +114,10 @@ not tried on a console yet)
 - Super Mario Bros. Wonder – Nintendo Switch 2 Edition starts, but freezes on the "Playing while Online" screen, as its video
   starts with sound: the whole process stops, no error report is written, and closing it hangs the console. Not solved.
 - Added content served by the stand-in hasn't been tried on a console.
+- Local wireless play goes out under the donor's local communication id, not the game's: the system takes it from the running
+  title's control data. A console running the game itself doesn't find such a session, and the game's own id is refused
+  (2203-0097), so the stand-in can't change it. Two consoles running the game through nx2-flow over the same donor should see
+  each other (not tried).
 
 ## New in 0.7 (a pre-release): games from a USB drive or a PC
 
